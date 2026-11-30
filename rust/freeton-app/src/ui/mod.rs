@@ -4,6 +4,8 @@ pub mod globe;
 pub mod globe_data;
 pub mod home;
 pub mod login;
+pub mod m3;
+pub mod theme;
 
 use std::sync::Arc;
 
@@ -11,8 +13,8 @@ use egui::epaint::text::{
     FontData, FontDefinitions, FontFamily, FontTweak, HintingTarget, SmoothHinting,
 };
 use egui::{
-    Align, Color32, CornerRadius, CursorIcon, Frame, Layout, Margin, Pos2, Rect, Response,
-    RichText, Sense, Stroke, StrokeKind, Ui, Vec2, ViewportCommand,
+    Align, Color32, CornerRadius, CursorIcon, Frame, Layout, Margin, Pos2, Rect, RichText, Sense,
+    Stroke, Ui, Vec2, ViewportCommand,
 };
 use freeton_core::storage::CredentialStore;
 use freeton_core::APP_NAME;
@@ -22,30 +24,11 @@ use crate::state::{
     ActiveDialog, AppState, AppView, NoticeLevel, ViewDirection, WindowsShellLauncher,
 };
 
-// Design Tokens (Dark Glass Theme matching proton_warp_material_gui.py)
-pub const C_BG: Color32 = Color32::from_rgb(0x10, 0x14, 0x19);
-pub const C_SURFACE: Color32 = Color32::from_rgb(0x15, 0x1b, 0x22);
-pub const C_CARD: Color32 = Color32::from_rgb(0x1b, 0x22, 0x2b);
-pub const C_CARD_HIGH: Color32 = Color32::from_rgb(0x25, 0x2f, 0x3a);
-pub const C_ACCENT: Color32 = Color32::from_rgb(0x8b, 0xd5, 0xc5);
-pub const C_ACCENT_HOVER: Color32 = Color32::from_rgb(0xab, 0xe4, 0xd8);
-pub const C_SUCCESS: Color32 = Color32::from_rgb(0x8b, 0xd5, 0xc5);
-pub const C_SUCCESS_BG: Color32 = Color32::from_rgb(0x1b, 0x33, 0x2f);
-pub const C_WARNING: Color32 = Color32::from_rgb(0xd9, 0xb7, 0x7a);
-pub const C_DANGER: Color32 = Color32::from_rgb(0xe6, 0x9a, 0x9a);
-pub const C_CLOSE_HOVER: Color32 = Color32::from_rgb(0xef, 0x44, 0x44);
-pub const C_TEXT: Color32 = Color32::from_rgb(0xf8, 0xfa, 0xfc);
-pub const C_TEXT_MUTED: Color32 = Color32::from_rgb(0x94, 0xa3, 0xb8);
-pub const C_TEXT_DIM: Color32 = Color32::from_rgb(0x89, 0x97, 0xa8);
-pub const C_BORDER: Color32 = Color32::from_rgb(0x30, 0x3b, 0x48);
-pub const C_TOGGLE_OFF: Color32 = Color32::from_rgb(0x30, 0x3a, 0x46);
-pub const C_TOGGLE_CONNECTING: Color32 = Color32::from_rgb(0xf5, 0x9e, 0x0b);
-pub const C_TOGGLE_ON: Color32 = Color32::from_rgb(0x79, 0xcb, 0xbb);
-
 // Semantic traffic-light colors for server ping and load badges.
 pub const C_METRIC_GREEN: Color32 = Color32::from_rgb(0x4a, 0xde, 0x80);
 pub const C_METRIC_YELLOW: Color32 = Color32::from_rgb(0xfb, 0xbf, 0x24);
 pub const C_METRIC_RED: Color32 = Color32::from_rgb(0xf8, 0x71, 0x71);
+const C_METRIC_MUTED: Color32 = Color32::from_rgb(0x94, 0xa3, 0xb8);
 
 pub fn ping_status_color(ping_ms: Option<f64>) -> Color32 {
     match ping_ms {
@@ -58,7 +41,7 @@ pub fn ping_status_color(ping_ms: Option<f64>) -> Color32 {
                 C_METRIC_RED
             }
         }
-        _ => C_TEXT_MUTED,
+        _ => C_METRIC_MUTED,
     }
 }
 
@@ -73,7 +56,7 @@ pub fn load_status_color(load_pct: Option<f64>) -> Color32 {
                 C_METRIC_RED
             }
         }
-        _ => C_TEXT_MUTED,
+        _ => C_METRIC_MUTED,
     }
 }
 
@@ -112,7 +95,7 @@ pub fn brand_logo_texture(ctx: &egui::Context) -> egui::TextureHandle {
 }
 
 /// Renders the embedded purple Freeton VPN brand logo at the requested square logical size.
-pub fn render_brand_logo(ui: &mut Ui, size: f32) -> Response {
+pub fn render_brand_logo(ui: &mut Ui, size: f32) -> egui::Response {
     let tex = brand_logo_texture(ui.ctx());
     ui.add(egui::Image::new(egui::load::SizedTexture::new(
         tex.id(),
@@ -130,6 +113,31 @@ fn resolve_windows_fonts_dir(
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| std::path::PathBuf::from(r"C:\Windows"))
         .join("Fonts")
+}
+
+pub const SEMIBOLD_FONT_FAMILY: &str = "semibold";
+
+fn semibold_loaded_id() -> egui::Id {
+    egui::Id::unique("freeton_semibold_font_loaded")
+}
+
+/// Returns the true `Segoe UI Semibold` font family when loaded, falling back safely to proportional.
+pub fn semibold_font(ctx: &egui::Context, size: f32) -> egui::FontId {
+    if ctx.data(|d| d.get_temp::<bool>(semibold_loaded_id()).unwrap_or(false)) {
+        egui::FontId::new(size, FontFamily::Name(Arc::from(SEMIBOLD_FONT_FAMILY)))
+    } else {
+        egui::FontId::proportional(size)
+    }
+}
+
+/// Builds a `RichText` using the crisp `Segoe UI Semibold` font face.
+pub fn semibold_text(
+    ctx: &egui::Context,
+    text: impl Into<String>,
+    size: f32,
+    color: Color32,
+) -> RichText {
+    RichText::new(text).font(semibold_font(ctx, size)).color(color)
 }
 
 fn crisp_font_tweak() -> FontTweak {
@@ -158,6 +166,15 @@ fn apply_windows_fonts_to_definitions(fonts: &mut FontDefinitions, fonts_dir: &s
         prop_prefix.push("segoe_ui".to_owned());
     }
 
+    let mut semibold_primary: Option<String> = None;
+    if let Ok(seguisb_bytes) = std::fs::read(fonts_dir.join("seguisb.ttf")) {
+        fonts.font_data.insert(
+            "segoe_ui_semibold".to_owned(),
+            Arc::new(FontData::from_owned(seguisb_bytes).tweak(crisp_tweak.clone())),
+        );
+        semibold_primary = Some("segoe_ui_semibold".to_owned());
+    }
+
     if let Ok(emoji_bytes) = std::fs::read(fonts_dir.join("seguiemj.ttf")) {
         fonts.font_data.insert(
             "segoe_ui_emoji".to_owned(),
@@ -184,6 +201,17 @@ fn apply_windows_fonts_to_definitions(fonts: &mut FontDefinitions, fonts_dir: &s
         }
     }
 
+    let mut semibold_list = Vec::new();
+    if let Some(sb) = semibold_primary {
+        semibold_list.push(sb);
+    }
+    if let Some(prop_list) = fonts.families.get(&FontFamily::Proportional) {
+        semibold_list.extend(prop_list.iter().cloned());
+    }
+    fonts
+        .families
+        .insert(FontFamily::Name(Arc::from(SEMIBOLD_FONT_FAMILY)), semibold_list);
+
     if !mono_suffix.is_empty() {
         if let Some(mono_list) = fonts.families.get_mut(&FontFamily::Monospace) {
             mono_list.extend(mono_suffix);
@@ -198,172 +226,13 @@ pub fn configure_fonts_and_style(ctx: &egui::Context) {
     apply_windows_fonts_to_definitions(&mut fonts, &fonts_dir);
 
     ctx.set_fonts(fonts);
+    ctx.data_mut(|d| d.insert_temp(semibold_loaded_id(), true));
 
     let mut visuals = egui::Visuals::dark();
     visuals.text_options.font_hinting = true;
     visuals.text_options.subpixel_binning = false;
-    visuals.panel_fill = C_BG;
-    visuals.window_fill = C_CARD;
-    visuals.extreme_bg_color = C_BG;
-    visuals.faint_bg_color = C_SURFACE;
-    visuals.window_stroke = Stroke::new(1.0, C_BORDER);
-    visuals.window_corner_radius = CornerRadius::same(12);
-    visuals.selection.bg_fill = C_SUCCESS_BG;
-    visuals.selection.stroke = Stroke::new(1.0, C_ACCENT);
-
-    visuals.widgets.noninteractive.bg_fill = C_CARD;
-    visuals.widgets.noninteractive.weak_bg_fill = C_CARD;
-    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, C_BORDER);
-    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, C_TEXT);
-    visuals.widgets.noninteractive.corner_radius = CornerRadius::same(8);
-
-    visuals.widgets.inactive.bg_fill = C_CARD;
-    visuals.widgets.inactive.weak_bg_fill = C_CARD;
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, C_BORDER);
-    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, C_TEXT);
-    visuals.widgets.inactive.corner_radius = CornerRadius::same(8);
-
-    visuals.widgets.hovered.bg_fill = C_CARD_HIGH;
-    visuals.widgets.hovered.weak_bg_fill = C_CARD_HIGH;
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, C_ACCENT);
-    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, C_TEXT);
-    visuals.widgets.hovered.corner_radius = CornerRadius::same(8);
-
-    visuals.widgets.active.bg_fill = C_CARD_HIGH;
-    visuals.widgets.active.weak_bg_fill = C_CARD_HIGH;
-    visuals.widgets.active.bg_stroke = Stroke::new(1.0, C_ACCENT);
-    visuals.widgets.active.fg_stroke = Stroke::new(1.0, C_TEXT);
-    visuals.widgets.active.corner_radius = CornerRadius::same(8);
-
     ctx.set_visuals(visuals);
-}
-
-#[derive(Clone, Copy)]
-pub struct PillStyle {
-    pub bg: Color32,
-    pub fg: Color32,
-    pub border: Color32,
-    pub hover_bg: Color32,
-    pub hover_fg: Color32,
-    pub hover_border: Color32,
-    pub radius: u8,
-    pub height: f32,
-    pub font_size: f32,
-    pub bold: bool,
-    pub pad_x: f32,
-}
-
-impl PillStyle {
-    pub fn secondary(height: f32) -> Self {
-        Self {
-            bg: C_CARD,
-            fg: C_TEXT,
-            border: C_BORDER,
-            hover_bg: C_CARD_HIGH,
-            hover_fg: C_ACCENT,
-            hover_border: C_ACCENT,
-            radius: 8,
-            height,
-            font_size: 12.0,
-            bold: true,
-            pad_x: 10.0,
-        }
-    }
-
-    pub fn accent(height: f32) -> Self {
-        Self {
-            bg: C_ACCENT,
-            fg: Color32::BLACK,
-            border: C_ACCENT,
-            hover_bg: C_ACCENT_HOVER,
-            hover_fg: Color32::BLACK,
-            hover_border: C_ACCENT_HOVER,
-            radius: 10,
-            height,
-            font_size: 13.0,
-            bold: true,
-            pad_x: 14.0,
-        }
-    }
-}
-
-pub fn pill_button(ui: &mut Ui, text: &str, width: Option<f32>, style: PillStyle) -> Response {
-    let mut rt = RichText::new(text).size(style.font_size);
-    if style.bold {
-        rt = rt.strong();
-    }
-    let galley = ui.painter().layout_no_wrap(
-        text.to_owned(),
-        egui::FontId::proportional(style.font_size),
-        style.fg,
-    );
-    let desired_w = width.unwrap_or_else(|| (galley.size().x + style.pad_x * 2.0).max(28.0));
-    let desired_size = Vec2::new(desired_w, style.height);
-    let (rect, response) = ui.allocate_exact_size(desired_size, Sense::click());
-    let response = response.on_hover_cursor(CursorIcon::PointingHand);
-
-    let hover_t = if ui.style().animation_time > 0.0 {
-        ui.ctx()
-            .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12)
-    } else if response.hovered() {
-        1.0
-    } else {
-        0.0
-    };
-
-    let bg = if response.is_pointer_button_down_on() {
-        style.border
-    } else {
-        lerp_color(style.bg, style.hover_bg, hover_t)
-    };
-    let fg = lerp_color(style.fg, style.hover_fg, hover_t);
-    let border = lerp_color(style.border, style.hover_border, hover_t);
-
-    if ui.is_rect_visible(rect) {
-        let p = ui.painter();
-        let cr = CornerRadius::same(style.radius);
-        p.rect_filled(rect, cr, bg);
-        p.rect_stroke(rect, cr, Stroke::new(1.0, border), StrokeKind::Inside);
-
-        let mut text_rt = RichText::new(text).size(style.font_size).color(fg);
-        if style.bold {
-            text_rt = text_rt.strong();
-        }
-        let text_galley = ui.painter().layout_no_wrap(
-            text_rt.text().to_owned(),
-            egui::FontId::proportional(style.font_size),
-            fg,
-        );
-        let offset_y = if response.is_pointer_button_down_on() {
-            1.0
-        } else {
-            0.0
-        };
-        let pos = Pos2::new(
-            rect.center().x - text_galley.size().x * 0.5,
-            rect.center().y - text_galley.size().y * 0.5 + offset_y,
-        );
-        p.galley(pos, text_galley, fg);
-    }
-
-    let _ = rt;
-    response
-}
-
-pub fn rounded_card<R>(
-    ui: &mut Ui,
-    fill: Color32,
-    border: Color32,
-    radius: u8,
-    margin: Margin,
-    add_contents: impl FnOnce(&mut Ui) -> R,
-) -> egui::InnerResponse<R> {
-    Frame::NONE
-        .fill(fill)
-        .stroke(Stroke::new(1.0, border))
-        .corner_radius(CornerRadius::same(radius))
-        .inner_margin(margin)
-        .show(ui, add_contents)
+    theme::apply_palette_to_visuals(ctx, &theme::M3Palette::teal());
 }
 
 pub fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
@@ -408,17 +277,14 @@ fn render_collapsible_slot(
         let row_w = ui.available_width();
         let (slot, _) = ui.allocate_exact_size(Vec2::new(row_w, vis_h), Sense::hover());
         let inner_rect = Rect::from_min_size(slot.min, Vec2::new(slot.width(), cached_h));
-        ui.scope_builder(
+        let mut child = ui.new_child(
             egui::UiBuilder::new()
                 .id_salt(("collapsible_slot", height_id))
                 .max_rect(inner_rect),
-            |ui| {
-                ui.set_clip_rect(slot);
-                ui.set_opacity(opacity_frac);
-                add_contents(ui)
-            },
-        )
-        .inner
+        );
+        child.set_clip_rect(slot);
+        child.set_opacity(opacity_frac);
+        add_contents(&mut child)
     };
     if measured_h > 1.0 {
         ui.ctx()
@@ -458,21 +324,25 @@ fn render_view_contents(
 pub fn render_root(ui: &mut Ui, state: &mut AppState, store: &dyn CredentialStore) {
     let ctx = ui.ctx().clone();
     let anim_on = state.client_config.animations_enabled;
-    let anim_time = if anim_on { 0.14 } else { 0.0 };
+    let anim_time = if anim_on { 0.18 } else { 0.0 };
     ctx.style_mut_of(egui::Theme::Dark, |s| {
         s.animation_time = anim_time;
     });
     ui.style_mut().animation_time = anim_time;
 
+    let pal = theme::M3Palette::for_mode(state.effective_ui_theme(), state.cached_windows_accent);
+    theme::set_active_palette(&ctx, pal);
+    theme::apply_palette_to_visuals(&ctx, &pal);
+
     egui::CentralPanel::default()
         .frame(
             Frame::NONE
-                .fill(C_BG)
-                .stroke(Stroke::new(1.0, C_BORDER))
+                .fill(pal.surface)
+                .stroke(Stroke::new(1.0, pal.outline_variant))
                 .inner_margin(Margin::symmetric(14, 12)),
         )
         .show(ui, |ui| {
-            render_top_bar(&ctx, ui, state);
+            render_top_bar(&ctx, ui, state, &pal);
 
             // Loading bar with smooth height collapse & symmetric enter/exit animation.
             let loading_entering = state.loading.visible;
@@ -559,78 +429,91 @@ pub fn render_root(ui: &mut Ui, state: &mut AppState, store: &dyn CredentialStor
             if let Some((toast, interactive)) = rendered_toast {
                 let eased_toast = modal_ease(toast_t, toast_entering);
                 let toast_h_frac = if toast_entering { eased_toast } else { toast_t };
-                let color = match toast.level {
-                    NoticeLevel::Success => C_SUCCESS,
-                    NoticeLevel::Warning => C_WARNING,
-                    NoticeLevel::Error => C_DANGER,
-                    NoticeLevel::Info => C_ACCENT,
+                let (toast_bg, toast_fg) = match toast.level {
+                    NoticeLevel::Success => (pal.success_container, pal.on_success_container),
+                    NoticeLevel::Warning => (pal.warning_container, pal.on_warning_container),
+                    NoticeLevel::Error => (pal.error_container, pal.on_error_container),
+                    NoticeLevel::Info => (pal.surface_container_high, pal.on_surface),
                 };
                 render_collapsible_slot(
                     ui,
                     toast_height_id,
-                    32.0,
+                    34.0,
                     toast_t,
                     toast_h_frac,
                     eased_toast,
                     |ui| {
-                        rounded_card(ui, C_SURFACE, color, 8, Margin::symmetric(10, 7), |ui| {
-                            let inner_w = ui.available_width();
-                            ui.set_width(inner_w);
-                            ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
-                                let gap = 8.0;
-                                ui.spacing_mut().item_spacing.x = gap;
-                                let close_w = 18.0;
-                                let text_w = (inner_w - close_w - gap).max(80.0);
-                                let left_resp = ui.allocate_ui_with_layout(
-                                    Vec2::new(text_w, 0.0),
-                                    Layout::top_down(Align::Min),
-                                    |ui| {
-                                        ui.set_width(text_w);
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(&toast.text).size(11.0).color(color),
-                                            )
-                                            .wrap(),
-                                        );
-                                    },
-                                );
-                                let row_h = left_resp.response.rect.height().max(16.0);
-                                ui.allocate_ui_with_layout(
-                                    Vec2::new(close_w, row_h),
-                                    Layout::right_to_left(Align::Center),
-                                    |ui| {
-                                        if interactive {
-                                            if ui
-                                                .add(
-                                                    egui::Button::new(
-                                                        RichText::new("✕")
-                                                            .size(10.0)
-                                                            .color(C_TEXT_DIM),
-                                                    )
-                                                    .frame(false),
-                                                )
-                                                .on_hover_cursor(CursorIcon::PointingHand)
-                                                .clicked()
-                                            {
-                                                state.info_toast = None;
-                                                if anim_on && state.window_visible {
-                                                    ctx.request_repaint();
-                                                }
-                                            }
-                                        } else {
+                        m3::m3_surface_card(
+                            ui,
+                            toast_bg,
+                            16,
+                            Margin::symmetric(12, 8),
+                            |ui| {
+                                let inner_w = ui.available_width();
+                                ui.set_width(inner_w);
+                                ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
+                                    let gap = 8.0;
+                                    ui.spacing_mut().item_spacing.x = gap;
+                                    let close_w = 22.0;
+                                    let text_w = (inner_w - close_w - gap).max(80.0);
+                                    let left_resp = ui.allocate_ui_with_layout(
+                                        Vec2::new(text_w, 0.0),
+                                        Layout::top_down(Align::Min),
+                                        |ui| {
+                                            ui.set_width(text_w);
                                             ui.add(
                                                 egui::Label::new(
-                                                    RichText::new("✕")
-                                                        .size(10.0)
-                                                        .color(C_TEXT_DIM),
+                                                    RichText::new(&toast.text)
+                                                        .size(11.0)
+                                                        .color(toast_fg),
                                                 )
-                                                .selectable(false),
+                                                .wrap(),
                                             );
-                                        }
-                                    },
-                                );
-                            });
-                        })
+                                        },
+                                    );
+                                    let row_h = left_resp.response.rect.height().max(22.0);
+                                    ui.allocate_ui_with_layout(
+                                        Vec2::new(close_w, row_h),
+                                        Layout::right_to_left(Align::Center),
+                                        |ui| {
+                                            if interactive {
+                                                if m3::m3_icon_button(
+                                                    ui,
+                                                    "info_toast_close",
+                                                    m3::M3Icon::Close,
+                                                    22.0,
+                                                    toast_fg,
+                                                    toast_fg,
+                                                    toast_fg,
+                                                    0.0,
+                                                    anim_on,
+                                                )
+                                                .clicked()
+                                                {
+                                                    state.info_toast = None;
+                                                    if anim_on && state.window_visible {
+                                                        ctx.request_repaint();
+                                                    }
+                                                }
+                                            } else {
+                                                let (r, _) = ui.allocate_exact_size(
+                                                    Vec2::splat(22.0),
+                                                    Sense::hover(),
+                                                );
+                                                m3::paint_m3_icon(
+                                                    ui.painter(),
+                                                    r.center(),
+                                                    10.5,
+                                                    m3::M3Icon::Close,
+                                                    toast_fg,
+                                                    0.0,
+                                                );
+                                            }
+                                        },
+                                    );
+                                });
+                            },
+                        )
                         .response
                         .rect
                         .height()
@@ -693,63 +576,80 @@ pub fn render_root(ui: &mut Ui, state: &mut AppState, store: &dyn CredentialStor
     dialogs::render_dialog_overlay(&ctx, state, store);
 }
 
-fn render_top_bar(ctx: &egui::Context, ui: &mut Ui, state: &mut AppState) {
+fn render_top_bar(
+    ctx: &egui::Context,
+    ui: &mut Ui,
+    state: &mut AppState,
+    pal: &theme::M3Palette,
+) {
     let mut controls_rect: Option<Rect> = None;
+    let anim_on = state.client_config.animations_enabled;
 
     let bar_resp = ui.allocate_ui_with_layout(
         Vec2::new(ui.available_width(), 42.0),
         Layout::left_to_right(Align::Center),
         |ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.spacing_mut().item_spacing.x = 8.0;
             render_brand_logo(ui, 26.0);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 ui.add(
-                    egui::Label::new(RichText::new(APP_NAME).size(15.0).strong().color(C_TEXT))
+                    egui::Label::new(semibold_text(ctx, APP_NAME, 15.5, pal.on_surface))
                         .selectable(false),
                 );
                 ui.add(
                     egui::Label::new(
                         RichText::new("by pishun")
                             .size(10.0)
-                            .italics()
-                            .color(C_TEXT_DIM),
+                            .color(pal.on_surface_variant),
                     )
                     .selectable(false),
                 );
             });
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 5.0;
-                let close_style = PillStyle {
-                    bg: C_CARD,
-                    fg: C_TEXT_MUTED,
-                    border: C_BORDER,
-                    hover_bg: C_CLOSE_HOVER,
-                    hover_fg: Color32::WHITE,
-                    hover_border: C_CLOSE_HOVER,
-                    radius: 8,
-                    height: 28.0,
-                    font_size: 14.0,
-                    bold: true,
-                    pad_x: 0.0,
-                };
-                let close_resp = pill_button(ui, "✕", Some(30.0), close_style)
-                    .on_hover_text("Thu gọn xuống khay hệ thống");
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let close_resp = m3::m3_icon_button(
+                    ui,
+                    "top_bar_close",
+                    m3::M3Icon::Close,
+                    30.0,
+                    pal.on_surface_variant,
+                    pal.error,
+                    pal.error,
+                    0.0,
+                    anim_on,
+                )
+                .on_hover_text("Thu gọn xuống khay hệ thống");
                 let mut bounds = close_resp.rect;
                 if close_resp.clicked() {
                     state.window_visible = false;
                     ctx.send_viewport_cmd(ViewportCommand::Visible(false));
                 }
 
-                let refresh_style = PillStyle {
-                    fg: if state.is_scanning { C_ACCENT } else { C_TEXT },
-                    font_size: 14.0,
-                    pad_x: 0.0,
-                    ..PillStyle::secondary(28.0)
+                let spin_angle = if state.is_scanning && anim_on && state.window_visible {
+                    ctx.request_repaint();
+                    (ctx.input(|i| i.time) as f32) * 5.0
+                } else {
+                    0.0
                 };
-                let refresh_resp = pill_button(ui, "↻", Some(30.0), refresh_style)
-                    .on_hover_text("Quét lại danh sách máy chủ");
+                let refresh_tint = if state.is_scanning {
+                    pal.primary
+                } else {
+                    pal.on_surface_variant
+                };
+                let refresh_resp = m3::m3_icon_button(
+                    ui,
+                    "top_bar_refresh",
+                    m3::M3Icon::Refresh,
+                    30.0,
+                    refresh_tint,
+                    pal.on_surface,
+                    pal.on_surface,
+                    spin_angle,
+                    anim_on,
+                )
+                .on_hover_text("Quét lại danh sách máy chủ");
                 bounds = bounds.union(refresh_resp.rect);
                 if refresh_resp.clicked() {
                     if state.is_logged_in {
@@ -759,20 +659,65 @@ fn render_top_bar(ctx: &egui::Context, ui: &mut Ui, state: &mut AppState) {
                     }
                 }
 
-                let chip_text = state.account_chip_text();
-                let chip_fg = if state.is_logged_in {
-                    C_SUCCESS
+                let raw_chip = state.account_chip_text();
+                let chip_label = raw_chip
+                    .trim_start_matches('●')
+                    .trim_start_matches('○')
+                    .trim();
+                let chip_bg = if state.is_logged_in {
+                    pal.surface_container_high
                 } else {
-                    C_TEXT_DIM
+                    pal.surface_container
                 };
-                let chip_style = PillStyle {
-                    fg: chip_fg,
-                    hover_fg: C_TEXT,
-                    font_size: 11.0,
-                    pad_x: 10.0,
-                    ..PillStyle::secondary(28.0)
+                let chip_fg = if state.is_logged_in {
+                    pal.on_surface
+                } else {
+                    pal.on_surface_variant
                 };
-                let chip_resp = pill_button(ui, &chip_text, None, chip_style);
+                let dot_col = if state.is_logged_in {
+                    pal.primary
+                } else {
+                    pal.outline
+                };
+                let chip_galley = ui.painter().layout_no_wrap(
+                    chip_label.to_owned(),
+                    egui::FontId::proportional(11.0),
+                    chip_fg,
+                );
+                let chip_w = (chip_galley.size().x + 28.0).clamp(64.0, 146.0);
+                let (chip_rect, chip_resp) =
+                    ui.allocate_exact_size(Vec2::new(chip_w, 30.0), Sense::click());
+                let chip_resp = chip_resp.on_hover_cursor(CursorIcon::PointingHand);
+                let chip_hover_t = ctx.animate_bool_with_time(
+                    chip_resp.id.with("hover"),
+                    chip_resp.hovered(),
+                    if anim_on { 0.12 } else { 0.0 },
+                );
+                if ui.is_rect_visible(chip_rect) {
+                    let p = ui.painter();
+                    let cr = CornerRadius::same(15);
+                    let layer_a = if chip_resp.is_pointer_button_down_on() {
+                        0.12
+                    } else {
+                        0.08 * chip_hover_t
+                    };
+                    p.rect_filled(
+                        chip_rect,
+                        cr,
+                        theme::state_layer(chip_bg, pal.on_surface, layer_a),
+                    );
+                    m3::paint_m3_ripple(ui, chip_rect, cr, &chip_resp, pal.primary, anim_on);
+                    let dot_center = Pos2::new(chip_rect.left() + 11.0, chip_rect.center().y);
+                    p.circle_filled(dot_center, 3.2, dot_col);
+                    p.galley(
+                        Pos2::new(
+                            chip_rect.left() + 19.0,
+                            chip_rect.center().y - chip_galley.size().y * 0.5,
+                        ),
+                        chip_galley,
+                        chip_fg,
+                    );
+                }
                 bounds = bounds.union(chip_resp.rect);
                 if chip_resp.clicked() {
                     if state.is_logged_in {
@@ -846,19 +791,15 @@ fn render_loading_bar(
     label_text: &str,
     animations_enabled: bool,
 ) {
+    let pal = theme::palette(ctx);
     ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing.y = 3.0;
-        ui.label(
-            RichText::new(label_text)
-                .size(10.5)
-                .strong()
-                .color(C_ACCENT),
-        );
+        ui.spacing_mut().item_spacing.y = 4.0;
+        ui.label(semibold_text(ctx, label_text, 10.5, pal.primary));
         let width = ui.available_width().max(40.0);
         let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 4.0), Sense::hover());
         let p = ui.painter();
         let cr = CornerRadius::same(2);
-        p.rect_filled(rect, cr, C_CARD);
+        p.rect_filled(rect, cr, pal.surface_container_high);
         let target_frac = state.loading.progress.clamp(0.0, 1.0);
         let anim_frac = ctx.animate_value_with_time(
             egui::Id::unique("freeton_loading_frac"),
@@ -871,7 +812,7 @@ fn render_loading_bar(
         if anim_frac > 0.0 {
             let fill_w = (rect.width() * anim_frac).max(4.0);
             let fill_rect = Rect::from_min_size(rect.min, Vec2::new(fill_w, rect.height()));
-            p.rect_filled(fill_rect, cr, C_ACCENT);
+            p.rect_filled(fill_rect, cr, pal.primary);
 
             // Subtle traveling shimmer highlight while visible.
             if animations_enabled && state.loading.visible && fill_w > 18.0 {
@@ -888,7 +829,7 @@ fn render_loading_bar(
                     );
                     p.rect_filled(shimmer_rect, cr, Color32::from_white_alpha(64));
                 }
-                ctx.request_repaint_after(std::time::Duration::from_millis(33));
+                ctx.request_repaint();
             }
         }
     });
@@ -1003,7 +944,7 @@ mod tests {
         mid.textures_delta.clear();
         let mid_text = collect_all_text(&mid.shapes);
         assert!(
-            mid_text.contains("KẾT NỐI CỦA BẠN") && mid_text.contains("Danh Sách Máy Chủ"),
+            mid_text.contains("CHƯA BẬT VPN") && mid_text.contains("Danh sách máy chủ"),
             "view transition must render both exiting Home and entering Drawer: {mid_text}"
         );
         assert!(mid_text.contains("TUYÊN BỐ PHÁP LÝ"));
@@ -1049,11 +990,11 @@ mod tests {
 
     #[test]
     fn test_ping_and_load_status_colors_thresholds() {
-        assert_eq!(super::ping_status_color(None), super::C_TEXT_MUTED);
-        assert_eq!(super::ping_status_color(Some(-5.0)), super::C_TEXT_MUTED);
+        assert_eq!(super::ping_status_color(None), super::C_METRIC_MUTED);
+        assert_eq!(super::ping_status_color(Some(-5.0)), super::C_METRIC_MUTED);
         assert_eq!(
             super::ping_status_color(Some(f64::NAN)),
-            super::C_TEXT_MUTED
+            super::C_METRIC_MUTED
         );
         assert_eq!(super::ping_status_color(Some(54.0)), super::C_METRIC_GREEN);
         assert_eq!(super::ping_status_color(Some(79.9)), super::C_METRIC_GREEN);
@@ -1064,8 +1005,8 @@ mod tests {
         );
         assert_eq!(super::ping_status_color(Some(180.0)), super::C_METRIC_RED);
 
-        assert_eq!(super::load_status_color(None), super::C_TEXT_MUTED);
-        assert_eq!(super::load_status_color(Some(-1.0)), super::C_TEXT_MUTED);
+        assert_eq!(super::load_status_color(None), super::C_METRIC_MUTED);
+        assert_eq!(super::load_status_color(Some(-1.0)), super::C_METRIC_MUTED);
         assert_eq!(super::load_status_color(Some(25.0)), super::C_METRIC_GREEN);
         assert_eq!(super::load_status_color(Some(49.9)), super::C_METRIC_GREEN);
         assert_eq!(super::load_status_color(Some(50.0)), super::C_METRIC_YELLOW);
@@ -1320,6 +1261,14 @@ mod tests {
                 })
             );
         }
+        if fonts_dir.join("seguisb.ttf").exists() {
+            let semibold = fonts
+                .font_data
+                .get("segoe_ui_semibold")
+                .expect("segoe_ui_semibold font loaded");
+            assert_eq!(semibold.tweak.hinting, Some(true));
+            assert_eq!(semibold.tweak.subpixel_binning, Some(false));
+        }
         if fonts_dir.join("seguiemj.ttf").exists() {
             assert!(
                 fonts.font_data.contains_key("segoe_ui_emoji"),
@@ -1330,12 +1279,21 @@ mod tests {
         let ctx = egui::Context::default();
         super::configure_fonts_and_style(&ctx);
         let mut missing = Vec::new();
+        let mut missing_sb = Vec::new();
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
             let font_id = egui::FontId::proportional(13.0);
+            let sb_font_id = super::semibold_font(&ctx, 13.0);
+            let sample = ['●', '▸', '✓', '✕', '↻', '⚙', '⚠', '⚡', 'Đ', 'ệ', 'ư', '🚀', '🛡', '🛠', '🔄', '❌', '📊', '🔤'];
             missing = ui.fonts_mut(|f| {
-                ['●', '▸', '✓', '✕', '↻', '⚙', '⚠', '⚡', 'Đ', 'ệ', 'ư', '🚀', '🛡', '🛠', '🔄', '❌', '📊', '🔤']
+                sample
                     .into_iter()
                     .filter(|&ch| !f.has_glyph(&font_id, ch))
+                    .collect()
+            });
+            missing_sb = ui.fonts_mut(|f| {
+                sample
+                    .into_iter()
+                    .filter(|&ch| !f.has_glyph(&sb_font_id, ch))
                     .collect()
             });
         });
@@ -1343,6 +1301,10 @@ mod tests {
         assert!(
             missing.is_empty(),
             "missing UI glyphs in configured font stack: {missing:?}"
+        );
+        assert!(
+            missing_sb.is_empty(),
+            "missing UI glyphs in semibold font stack: {missing_sb:?}"
         );
         let text_opts = ctx.global_style().visuals.text_options;
         assert!(text_opts.font_hinting, "font hinting must stay enabled for crisp text");
@@ -1499,13 +1461,13 @@ mod tests {
             super::render_root(ui, &mut state, &store);
         });
         open_out.textures_delta.clear();
-        let full_status_y = find_text_rect_below(&open_out.shapes, "KẾT NỐI CỦA BẠN", 0.0)
+        let full_status_y = find_text_rect_below(&open_out.shapes, "CHƯA BẬT VPN", 0.0)
             .expect("status heading open")
             .min
             .y;
-        let close_pos = find_text_rect_below(&open_out.shapes, "✕", 50.0)
-            .expect("toast close X button")
-            .center();
+        let toast_rect = find_text_rect_below(&open_out.shapes, "Đang dùng bản mới nhất", 50.0)
+            .expect("toast text rect");
+        let close_pos = egui::Pos2::new(super::WINDOW_WIDTH - 14.0 - 12.0 - 11.0, toast_rect.center().y);
 
         // Click toast close '✕': state becomes None immediately AND repaint(0) is requested on same frame
         let _ = ctx.run_ui(
@@ -1551,7 +1513,7 @@ mod tests {
             super::render_root(ui, &mut state, &store);
         });
         mid_out.textures_delta.clear();
-        let mid_status_y = find_text_rect_below(&mid_out.shapes, "KẾT NỐI CỦA BẠN", 0.0)
+        let mid_status_y = find_text_rect_below(&mid_out.shapes, "CHƯA BẬT VPN", 0.0)
             .expect("status heading mid exit")
             .min
             .y;
@@ -1560,7 +1522,7 @@ mod tests {
             super::render_root(ui, &mut state, &store);
         });
         done_out.textures_delta.clear();
-        let done_status_y = find_text_rect_below(&done_out.shapes, "KẾT NỐI CỦA BẠN", 0.0)
+        let done_status_y = find_text_rect_below(&done_out.shapes, "CHƯA BẬT VPN", 0.0)
             .expect("status heading post exit")
             .min
             .y;

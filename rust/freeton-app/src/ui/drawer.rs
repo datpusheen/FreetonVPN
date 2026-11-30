@@ -1,16 +1,16 @@
 use egui::{
-    Align, Color32, ComboBox, CornerRadius, CursorIcon, Layout, Margin, RichText, ScrollArea,
-    Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2,
+    ComboBox, CornerRadius, CursorIcon, Margin, Pos2, RichText, ScrollArea, Sense, TextEdit, Ui,
+    Vec2,
 };
 use freeton_core::api::ServerNode;
 use freeton_core::ping::{get_country_display, SortMode};
 
 use crate::state::AppState;
-use crate::ui::{
-    lerp_color, load_status_color, pill_button, ping_status_color, rounded_card, PillStyle,
-    C_ACCENT, C_ACCENT_HOVER, C_BORDER, C_CARD, C_CARD_HIGH, C_SUCCESS_BG, C_TEXT, C_TEXT_DIM,
-    C_TEXT_MUTED,
+use crate::ui::m3::{
+    m3_filter_chip, m3_icon_button, m3_surface_card, paint_m3_icon, paint_m3_ripple, M3Icon,
 };
+use crate::ui::theme::{palette, state_layer, M3Palette};
+use crate::ui::{lerp_color, load_status_color, ping_status_color};
 
 const QUICK_PILLS: &[(&str, Option<&str>)] = &[
     ("Tất cả", None),
@@ -21,80 +21,107 @@ const QUICK_PILLS: &[(&str, Option<&str>)] = &[
 ];
 
 const SORT_OPTIONS: &[(&str, SortMode)] = &[
-    ("🚀 Tối ưu", SortMode::Best),
-    ("⚡ Ping", SortMode::Ping),
-    ("📊 Tải", SortMode::Load),
-    ("🔤 A-Z", SortMode::Name),
+    ("Tối ưu", SortMode::Best),
+    ("Ping", SortMode::Ping),
+    ("Tải", SortMode::Load),
+    ("A-Z", SortMode::Name),
 ];
 
-pub const SERVER_ROW_HEIGHT: f32 = 54.0;
-pub const SERVER_ROW_SPACING: f32 = 4.0;
+pub const SERVER_ROW_HEIGHT: f32 = 56.0;
+pub const SERVER_ROW_SPACING: f32 = 5.0;
 pub const SERVER_ROW_STRIDE: f32 = SERVER_ROW_HEIGHT + SERVER_ROW_SPACING;
 
 pub fn render_drawer_view(ui: &mut Ui, state: &mut AppState) {
-    // Header with Back & Title
+    let pal = palette(ui.ctx());
+    let anim_on = state.client_config.animations_enabled;
+
+    // Header with M3 circular Back & Title
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
-        let back_style = PillStyle {
-            fg: C_ACCENT,
-            hover_fg: C_ACCENT_HOVER,
-            radius: 7,
-            font_size: 11.5,
-            pad_x: 10.0,
-            ..PillStyle::secondary(26.0)
-        };
-        if pill_button(ui, "‹ Quay lại", Some(78.0), back_style).clicked() {
+        if m3_icon_button(
+            ui,
+            "drawer_back",
+            M3Icon::ArrowBack,
+            32.0,
+            pal.on_surface_variant,
+            pal.on_surface,
+            pal.on_surface,
+            0.0,
+            anim_on,
+        )
+        .on_hover_text("Quay lại màn hình chính")
+        .clicked()
+        {
             state.show_home_view();
         }
-        let rem_w = ui.available_width().max(60.0);
-        ui.allocate_ui_with_layout(
-            Vec2::new(rem_w, 26.0),
-            Layout::right_to_left(Align::Center),
-            |ui| {
-                ui.label(
-                    RichText::new("Danh Sách Máy Chủ")
-                        .size(14.0)
-                        .strong()
-                        .color(C_TEXT),
-                );
-            },
+        ui.add(
+            egui::Label::new(
+                RichText::new("Danh sách máy chủ")
+                    .size(15.5)
+                    .strong()
+                    .color(pal.on_surface),
+            )
+            .selectable(false),
         );
     });
 
     ui.add_space(6.0);
 
-    // 1. Search Bar
-    rounded_card(ui, C_CARD, C_BORDER, 12, Margin::symmetric(8, 5), |ui| {
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("🔍").size(12.0).color(C_TEXT_DIM));
-            let clear_w = if state.search_query.is_empty() {
-                0.0
-            } else {
-                22.0
-            };
-            let input_w = (ui.available_width() - clear_w - 4.0).max(80.0);
-            let resp = ui.add_sized(
-                Vec2::new(input_w, 22.0),
-                TextEdit::singleline(&mut state.search_query)
-                    .frame(egui::Frame::NONE)
-                    .hint_text("Tìm server, thành phố, quốc gia...")
-                    .text_color(C_TEXT),
-            );
-            if resp.changed() {
-                state.drawer_scroll_to_top = true;
-            }
-            if !state.search_query.is_empty() {
-                let clr = ui
-                    .label(RichText::new("✕").size(11.0).color(C_TEXT_DIM))
-                    .interact(Sense::click())
-                    .on_hover_cursor(CursorIcon::PointingHand);
-                if clr.clicked() {
+    // 1. M3 Pill Search Bar
+    m3_surface_card(
+        ui,
+        pal.surface_container_high,
+        18,
+        Margin::symmetric(12, 7),
+        |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let (search_icon_rect, _) =
+                    ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+                paint_m3_icon(
+                    ui.painter(),
+                    search_icon_rect.center(),
+                    14.0,
+                    M3Icon::Search,
+                    pal.on_surface_variant,
+                    0.0,
+                );
+                let clear_w = if state.search_query.is_empty() {
+                    0.0
+                } else {
+                    20.0
+                };
+                let input_w = (ui.available_width() - clear_w - 8.0).max(80.0);
+                let resp = ui.add_sized(
+                    Vec2::new(input_w, 22.0),
+                    TextEdit::singleline(&mut state.search_query)
+                        .frame(egui::Frame::NONE)
+                        .hint_text("Tìm server, thành phố, quốc gia...")
+                        .text_color(pal.on_surface),
+                );
+                if resp.changed() {
+                    state.drawer_scroll_to_top = true;
+                }
+                if !state.search_query.is_empty()
+                    && m3_icon_button(
+                        ui,
+                        "drawer_search_clear",
+                        M3Icon::Close,
+                        20.0,
+                        pal.on_surface_variant,
+                        pal.on_surface,
+                        pal.on_surface,
+                        0.0,
+                        anim_on,
+                    )
+                    .clicked()
+                {
                     state.search_query.clear();
                     state.drawer_scroll_to_top = true;
                 }
-            }
-        });
-    });
+            });
+        },
+    );
 
     ui.add_space(6.0);
 
@@ -119,11 +146,11 @@ pub fn render_drawer_view(ui: &mut Ui, state: &mut AppState) {
             RichText::new("Quốc gia:")
                 .size(11.5)
                 .strong()
-                .color(C_TEXT_MUTED),
+                .color(pal.on_surface_variant),
         );
         ComboBox::from_id_salt("drawer_country_dropdown")
             .width(ui.available_width().max(120.0))
-            .selected_text(RichText::new(&current_label).size(11.5).color(C_TEXT))
+            .selected_text(RichText::new(&current_label).size(11.5).color(pal.on_surface))
             .show_ui(ui, |ui| {
                 let all_lbl = format!("Tất cả quốc gia ({total_count} máy chủ)");
                 if ui
@@ -146,45 +173,16 @@ pub fn render_drawer_view(ui: &mut Ui, state: &mut AppState) {
 
     ui.add_space(6.0);
 
-    // 3. Quick Popular Country Filter Pills
+    // 3. Quick Popular Country Filter Chips
     ui.horizontal(|ui| {
-        let gap = 4.0;
+        let gap = 5.0;
         ui.spacing_mut().item_spacing.x = gap;
         let total_w = ui.available_width();
         let pill_w =
             ((total_w - gap * (QUICK_PILLS.len() - 1) as f32) / QUICK_PILLS.len() as f32).max(40.0);
         for &(label, code) in QUICK_PILLS {
             let is_active = state.selected_country_code.as_deref() == code;
-            let style = if is_active {
-                PillStyle {
-                    bg: C_ACCENT,
-                    fg: Color32::BLACK,
-                    border: C_ACCENT,
-                    hover_bg: C_ACCENT_HOVER,
-                    hover_fg: Color32::BLACK,
-                    hover_border: C_ACCENT_HOVER,
-                    radius: 8,
-                    height: 24.0,
-                    font_size: 10.5,
-                    bold: true,
-                    pad_x: 4.0,
-                }
-            } else {
-                PillStyle {
-                    bg: C_CARD,
-                    fg: C_TEXT_MUTED,
-                    border: C_BORDER,
-                    hover_bg: C_CARD_HIGH,
-                    hover_fg: C_ACCENT,
-                    hover_border: C_ACCENT,
-                    radius: 8,
-                    height: 24.0,
-                    font_size: 10.5,
-                    bold: true,
-                    pad_x: 4.0,
-                }
-            };
-            if pill_button(ui, label, Some(pill_w), style).clicked() {
+            if m3_filter_chip(ui, label, is_active, Some(pill_w), 26.0, anim_on).clicked() {
                 state.selected_country_code = code.map(str::to_owned);
                 state.drawer_scroll_to_top = true;
             }
@@ -193,15 +191,15 @@ pub fn render_drawer_view(ui: &mut Ui, state: &mut AppState) {
 
     ui.add_space(5.0);
 
-    // 4. Sort Bar
+    // 4. Sort Filter Chips
     ui.horizontal(|ui| {
-        let gap = 4.0;
+        let gap = 5.0;
         ui.spacing_mut().item_spacing.x = gap;
         ui.label(
             RichText::new("Sắp xếp:")
                 .size(10.5)
                 .strong()
-                .color(C_TEXT_DIM),
+                .color(pal.on_surface_variant),
         );
         let avail_w = ui.available_width();
         let chip_w = ((avail_w - gap * (SORT_OPTIONS.len() - 1) as f32)
@@ -209,36 +207,7 @@ pub fn render_drawer_view(ui: &mut Ui, state: &mut AppState) {
             .max(40.0);
         for &(label, mode) in SORT_OPTIONS {
             let is_active = state.sort_mode == mode;
-            let style = if is_active {
-                PillStyle {
-                    bg: C_ACCENT,
-                    fg: Color32::BLACK,
-                    border: C_ACCENT,
-                    hover_bg: C_ACCENT_HOVER,
-                    hover_fg: Color32::BLACK,
-                    hover_border: C_ACCENT_HOVER,
-                    radius: 6,
-                    height: 22.0,
-                    font_size: 10.5,
-                    bold: true,
-                    pad_x: 4.0,
-                }
-            } else {
-                PillStyle {
-                    bg: C_CARD,
-                    fg: C_TEXT_MUTED,
-                    border: C_BORDER,
-                    hover_bg: C_CARD_HIGH,
-                    hover_fg: C_TEXT,
-                    hover_border: C_ACCENT,
-                    radius: 6,
-                    height: 22.0,
-                    font_size: 10.5,
-                    bold: true,
-                    pad_x: 4.0,
-                }
-            };
-            if pill_button(ui, label, Some(chip_w), style).clicked() {
+            if m3_filter_chip(ui, label, is_active, Some(chip_w), 24.0, anim_on).clicked() {
                 state.sort_mode = mode;
                 state.drawer_scroll_to_top = true;
             }
@@ -256,7 +225,7 @@ pub fn render_drawer_view(ui: &mut Ui, state: &mut AppState) {
             } else {
                 "Không tìm thấy máy chủ phù hợp."
             };
-            ui.label(RichText::new(msg).size(12.5).color(C_TEXT_DIM));
+            ui.label(RichText::new(msg).size(12.5).color(pal.on_surface_variant));
         });
         return;
     }
@@ -270,11 +239,13 @@ pub fn render_drawer_view(ui: &mut Ui, state: &mut AppState) {
     if let Some(best) = best_opt {
         let (connect, export) = render_server_row(
             ui,
+            &pal,
             &best,
             true,
             selected_name.as_deref() == Some(best.name.as_str()),
             connected_name.as_deref() == Some(best.name.as_str()),
             debug_mode,
+            anim_on,
         );
         if connect {
             action_connect = Some(best.clone());
@@ -282,14 +253,14 @@ pub fn render_drawer_view(ui: &mut Ui, state: &mut AppState) {
         if export {
             action_export = Some(best);
         }
-        ui.add_space(5.0);
+        ui.add_space(6.0);
     }
 
     ui.label(
         RichText::new(format!("TẤT CẢ MÁY CHỦ  ·  {}", filtered.len()))
             .size(10.0)
             .strong()
-            .color(C_TEXT_DIM),
+            .color(pal.on_surface_variant),
     );
     ui.add_space(4.0);
 
@@ -308,8 +279,16 @@ pub fn render_drawer_view(ui: &mut Ui, state: &mut AppState) {
                 let srv = &filtered[idx];
                 let is_selected = selected_name.as_deref() == Some(srv.name.as_str());
                 let is_connected = connected_name.as_deref() == Some(srv.name.as_str());
-                let (connect, export) =
-                    render_server_row(ui, srv, false, is_selected, is_connected, debug_mode);
+                let (connect, export) = render_server_row(
+                    ui,
+                    &pal,
+                    srv,
+                    false,
+                    is_selected,
+                    is_connected,
+                    debug_mode,
+                    anim_on,
+                );
                 if connect {
                     action_connect = Some(srv.clone());
                 }
@@ -327,15 +306,18 @@ pub fn render_drawer_view(ui: &mut Ui, state: &mut AppState) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_server_row(
     ui: &mut Ui,
+    pal: &M3Palette,
     server: &ServerNode,
     is_best: bool,
     is_selected: bool,
     is_connected: bool,
     debug_mode: bool,
+    animations_enabled: bool,
 ) -> (bool, bool) {
-    let row_h = if is_best { 72.0 } else { SERVER_ROW_HEIGHT };
+    let row_h = if is_best { 74.0 } else { SERVER_ROW_HEIGHT };
     // Inside ScrollArea, leave a small gap for the floating scrollbar when not the top best card.
     let width = if is_best {
         ui.available_width().max(60.0)
@@ -352,67 +334,101 @@ fn render_server_row(
         hover_dur,
     );
     let base_bg = if is_connected {
-        C_SUCCESS_BG
+        pal.primary_container
     } else if is_selected {
-        C_CARD_HIGH
+        pal.secondary_container
+    } else if is_best {
+        pal.surface_container_high
     } else {
-        C_CARD
+        pal.surface_container
     };
     let bg = if is_connected || is_selected {
-        base_bg
+        state_layer(base_bg, pal.on_surface, 0.06 * hover_t)
     } else {
-        lerp_color(base_bg, C_CARD_HIGH, hover_t * 0.55)
+        lerp_color(base_bg, pal.surface_container_high, hover_t * 0.75)
     };
-    let border = if is_selected || is_connected || is_best {
-        C_ACCENT
+    let title_col = if is_connected {
+        pal.on_primary_container
+    } else if is_selected {
+        pal.on_secondary_container
     } else {
-        lerp_color(C_BORDER, C_ACCENT, hover_t)
+        pal.on_surface
     };
 
     let mut export_clicked = false;
     if ui.is_rect_visible(rect) {
+        let cr = CornerRadius::same(if is_best { 18 } else { 16 });
+        ui.painter().rect_filled(rect, cr, bg);
+        paint_m3_ripple(ui, rect, cr, &response, pal.primary, animations_enabled);
         let p = ui.painter();
-        let cr = CornerRadius::same(10);
-        p.rect_filled(rect, cr, bg);
-        p.rect_stroke(rect, cr, Stroke::new(1.0, border), StrokeKind::Inside);
 
         let mut text_y = rect.top() + 10.0;
         if is_best {
-            p.text(
-                egui::Pos2::new(rect.left() + 12.0, text_y),
-                egui::Align2::LEFT_TOP,
-                "GỢI Ý TỐI ƯU NHẤT",
-                egui::FontId::proportional(10.0),
-                C_ACCENT,
+            let badge_bg = if is_connected {
+                state_layer(pal.primary_container, pal.surface, 0.28)
+            } else {
+                pal.primary_container
+            };
+            let badge_fg = pal.on_primary_container;
+            let badge_galley = p.layout_no_wrap(
+                "Đề xuất".to_owned(),
+                crate::ui::semibold_font(ui.ctx(), 10.2),
+                badge_fg,
             );
+            let badge_rect = egui::Rect::from_min_size(
+                Pos2::new(rect.left() + 12.0, text_y - 1.0),
+                Vec2::new(badge_galley.size().x + 12.0, 17.0),
+            );
+            p.rect_filled(badge_rect, CornerRadius::same(9), badge_bg);
+            p.galley(
+                Pos2::new(
+                    badge_rect.center().x - badge_galley.size().x * 0.5,
+                    badge_rect.center().y - badge_galley.size().y * 0.5,
+                ),
+                badge_galley,
+                badge_fg,
+            );
+
             p.text(
-                egui::Pos2::new(rect.right() - 12.0, text_y),
+                Pos2::new(rect.right() - 14.0, text_y + 1.0),
                 egui::Align2::RIGHT_TOP,
-                "Kết nối ngay ›",
-                egui::FontId::proportional(11.0),
-                C_ACCENT,
+                "Kết nối ngay",
+                crate::ui::semibold_font(ui.ctx(), 11.0),
+                pal.primary,
             );
-            text_y += 18.0;
+            text_y += 20.0;
         }
 
         let title = format!("{} — {}", server.name, get_country_display(&server.country));
-        let max_title_w = (rect.width() - 24.0).max(40.0);
-        let title_font = egui::FontId::proportional(12.5);
-        let title_galley = p.layout(title, title_font, C_TEXT, max_title_w);
+        let right_reserve = if is_connected { 34.0 } else { 24.0 };
+        let max_title_w = (rect.width() - right_reserve - 12.0).max(40.0);
+        let title_font = crate::ui::semibold_font(ui.ctx(), 12.8);
+        let title_galley = p.layout(title, title_font, title_col, max_title_w);
         p.galley(
-            egui::Pos2::new(rect.left() + 12.0, text_y),
+            Pos2::new(rect.left() + 12.0, text_y),
             title_galley,
-            C_TEXT,
+            title_col,
         );
 
-        let meta_y = text_y + 20.0;
+        if is_connected {
+            paint_m3_icon(
+                p,
+                Pos2::new(rect.right() - 18.0, text_y + 8.0),
+                14.0,
+                M3Icon::Check,
+                pal.on_primary_container,
+                0.0,
+            );
+        }
+
+        let meta_y = text_y + 21.0;
         let ping_txt = match server.ping_ms {
             Some(ms) => format!("Ping  {ms:.0} ms"),
             None => "Ping  —".to_owned(),
         };
         let ping_col = ping_status_color(server.ping_ms);
         p.text(
-            egui::Pos2::new(rect.left() + 12.0, meta_y),
+            Pos2::new(rect.left() + 12.0, meta_y),
             egui::Align2::LEFT_TOP,
             ping_txt,
             egui::FontId::proportional(11.0),
@@ -424,7 +440,7 @@ fn render_server_row(
         };
         let load_col = load_status_color(server.load);
         p.text(
-            egui::Pos2::new(rect.left() + 122.0, meta_y),
+            Pos2::new(rect.left() + 122.0, meta_y),
             egui::Align2::LEFT_TOP,
             load_txt,
             egui::FontId::proportional(11.0),
@@ -439,9 +455,9 @@ fn render_server_row(
             let export_resp =
                 ui.interact(export_rect, response.id.with("export_conf"), Sense::click());
             let export_col = if export_resp.hovered() {
-                C_ACCENT_HOVER
+                pal.primary
             } else {
-                C_ACCENT
+                pal.on_surface_variant
             };
             p.text(
                 egui::Pos2::new(rect.right() - 12.0, meta_y),

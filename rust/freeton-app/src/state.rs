@@ -19,9 +19,10 @@ use freeton_core::logging::{
 };
 use freeton_core::ping::{ping_servers, score_server, sort_and_filter_servers, SortMode};
 use freeton_core::storage::{
-    read_windows_geo_country_code, ClientConfig, CredentialStore, ServerCacheManager,
-    StartupManager, StorageError, StoredAuthSession, WindowsCredentialStore, DEFAULT_WG_ADDRESS,
-    DEFAULT_WG_DNS, DEFAULT_WG_PORT, KEYRING_ACCOUNT_WG_CONFIG, KEYRING_SERVICE_WG,
+    read_windows_accent_color, read_windows_geo_country_code, ClientConfig, CredentialStore,
+    ServerCacheManager, StartupManager, StorageError, StoredAuthSession, UiThemeMode,
+    WindowsCredentialStore, DEFAULT_WG_ADDRESS, DEFAULT_WG_DNS, DEFAULT_WG_PORT,
+    KEYRING_ACCOUNT_WG_CONFIG, KEYRING_SERVICE_WG,
 };
 use freeton_core::updater::{
     download_and_verify_update, expected_part_filename, fetch_custom_update_info,
@@ -608,6 +609,7 @@ pub struct SettingsDraft {
     pub startup_dirty: bool,
     pub animations_enabled: bool,
     pub auto_check_update: bool,
+    pub ui_theme: UiThemeMode,
     pub private_key: String,
     pub public_key: String,
     pub expiration: i64,
@@ -628,6 +630,7 @@ impl SettingsDraft {
             startup_dirty: false,
             animations_enabled: cfg.animations_enabled,
             auto_check_update: cfg.auto_check_update,
+            ui_theme: cfg.ui_theme,
             private_key: cfg.private_key.clone(),
             public_key: cfg.public_key.clone(),
             expiration: cfg.expiration,
@@ -1003,6 +1006,7 @@ pub struct AppState {
     pub drawer_scroll_to_top: bool,
     pub globe: crate::ui::globe::GlobeState,
     pub user_location: UserLocation,
+    pub cached_windows_accent: Option<(u8, u8, u8)>,
     auth_generation_shared: Arc<AtomicU64>,
     last_status_poll: Instant,
     startup_update_checked: bool,
@@ -1111,6 +1115,7 @@ impl AppState {
             user_location: resolve_offline_user_location(
                 read_windows_geo_country_code().as_deref(),
             ),
+            cached_windows_accent: read_windows_accent_color(),
             auth_generation_shared,
             last_status_poll: now,
             startup_update_checked: false,
@@ -1157,6 +1162,14 @@ impl AppState {
 
     pub fn drain_commands(&mut self) -> Vec<UiCommand> {
         std::mem::take(&mut self.pending_commands)
+    }
+
+    pub fn effective_ui_theme(&self) -> UiThemeMode {
+        if self.active_dialog == ActiveDialog::Settings {
+            self.settings_draft.ui_theme
+        } else {
+            self.client_config.ui_theme
+        }
     }
 
     pub fn account_chip_text(&self) -> String {
@@ -1447,6 +1460,7 @@ impl AppState {
 
         cfg.animations_enabled = self.settings_draft.animations_enabled;
         cfg.auto_check_update = self.settings_draft.auto_check_update;
+        cfg.ui_theme = self.settings_draft.ui_theme;
         cfg.debug_mode = self.client_config.debug_mode;
 
         self.startup_before_save = Some(self.startup_enabled);

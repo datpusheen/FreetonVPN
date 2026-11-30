@@ -469,7 +469,12 @@ impl eframe::App for FreetonDesktopApp {
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        ui::C_BG.to_normalized_gamma_f32()
+        ui::theme::M3Palette::for_mode(
+            self.state.effective_ui_theme(),
+            self.state.cached_windows_accent,
+        )
+        .surface
+        .to_normalized_gamma_f32()
     }
 }
 

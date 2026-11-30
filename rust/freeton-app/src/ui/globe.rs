@@ -9,10 +9,8 @@ use freeton_core::ping::{get_country_display, sort_and_filter_servers, SortMode}
 
 use crate::ui::globe_data::fallback_country_coords;
 use crate::ui::globe_data::land_dots;
-use crate::ui::{
-    lerp_color, ping_status_color, C_ACCENT, C_BORDER, C_SUCCESS, C_SURFACE, C_TEXT, C_TEXT_DIM,
-    C_WARNING,
-};
+use crate::ui::theme::palette;
+use crate::ui::{lerp_color, ping_status_color};
 
 const MAX_PITCH_RAD: f32 = 1.134_464; // 65 degrees
 const TARGET_ZOOM_ACTIVE: f32 = 1.16;
@@ -380,6 +378,7 @@ pub fn sync_and_advance_globe(
                 globe.idle_since_interaction = 0.0;
             } else if let Some(flight) = &mut globe.flight {
                 flight.origin = user_origin;
+                flight.target = target_coords;
             }
         }
         globe.was_active_tunnel = true;
@@ -525,11 +524,11 @@ fn target_coords_for_inputs(
     if cc.is_empty() {
         return None;
     }
-    if let Some(coords) = valid_server_coords(srv) {
-        return Some((cc, coords));
-    }
     if let Some(m) = markers.iter().find(|m| m.country_code == cc) {
         return Some((cc, (m.lat, m.lon)));
+    }
+    if let Some(coords) = valid_server_coords(srv) {
+        return Some((cc, coords));
     }
     fallback_country_coords(&cc).map(|coords| (cc, coords))
 }
@@ -719,19 +718,20 @@ pub fn render_globe_widget(
     }
 
     if ui.is_rect_visible(rect) {
+        let pal = palette(ui.ctx());
         let p = ui.painter().with_clip_rect(rect);
         let accent_tone = if inputs.is_connecting
             || inputs.is_disconnecting
             || (inputs.tunnel_running && !inputs.tunnel_verified)
         {
-            C_WARNING
+            pal.warning
         } else if inputs.tunnel_verified {
-            C_SUCCESS
+            pal.success
         } else {
-            C_ACCENT
+            pal.primary
         };
 
-        // 1. Atmospheric outer halo + Dark Glass sphere disk
+        // 1. Atmospheric outer halo + M3 tonal sphere disk
         p.circle_stroke(
             center,
             scale + 5.0,
@@ -758,12 +758,17 @@ pub fn render_globe_widget(
                 ),
             ),
         );
-        p.circle_filled(center, scale, Color32::from_rgb(0x11, 0x18, 0x22));
+        p.circle_filled(center, scale, pal.globe_ocean);
         // Subtle off-center ambient spherical shading
         p.circle_filled(
             Pos2::new(center.x - scale * 0.22, center.y - scale * 0.22),
             scale * 0.62,
-            Color32::from_rgba_unmultiplied(0x28, 0x3a, 0x4b, 26),
+            Color32::from_rgba_unmultiplied(
+                pal.globe_rim.r(),
+                pal.globe_rim.g(),
+                pal.globe_rim.b(),
+                24,
+            ),
         );
         p.circle_stroke(
             center,
@@ -771,7 +776,7 @@ pub fn render_globe_widget(
             Stroke::new(
                 1.1,
                 lerp_color(
-                    C_BORDER,
+                    pal.outline_variant,
                     accent_tone,
                     if inputs.tunnel_verified { 0.55 } else { 0.25 },
                 ),
@@ -779,7 +784,15 @@ pub fn render_globe_widget(
         );
 
         // 2. Faint spherical latitude/longitude graticule (front hemisphere only)
-        let grat_stroke = Stroke::new(0.7, Color32::from_rgba_unmultiplied(0x5a, 0x76, 0x8a, 24));
+        let grat_stroke = Stroke::new(
+            0.7,
+            Color32::from_rgba_unmultiplied(
+                pal.globe_rim.r(),
+                pal.globe_rim.g(),
+                pal.globe_rim.b(),
+                24,
+            ),
+        );
         for lat_deg in [-30.0_f32, 0.0, 30.0] {
             let mut seg = Vec::new();
             for step in 0..=48 {
@@ -820,14 +833,19 @@ pub fn render_globe_widget(
             }
         }
 
-        // 3. Cyber Dot-Matrix Continents (back-limb translucent + front depth-shaded)
-        let horizon_col = Color32::from_rgb(0x23, 0x33, 0x42);
+        // 3. Dot-Matrix Continents (back-limb translucent + front depth-shaded)
+        let horizon_col = pal.globe_horizon;
         let front_col = if inputs.tunnel_verified {
-            Color32::from_rgb(0x63, 0xac, 0xa2)
+            pal.globe_land_connected
         } else {
-            Color32::from_rgb(0x47, 0x73, 0x7e)
+            pal.globe_land_idle
         };
-        let back_col = Color32::from_rgba_unmultiplied(0x3a, 0x56, 0x66, 18);
+        let back_col = Color32::from_rgba_unmultiplied(
+            pal.globe_rim.r(),
+            pal.globe_rim.g(),
+            pal.globe_rim.b(),
+            18,
+        );
 
         for &dot in land_dots() {
             let rot = rotate_point(dot, globe.yaw, globe.pitch);
@@ -1020,7 +1038,7 @@ pub fn render_globe_widget(
                 accent_tone
             } else if is_greyed_inactive {
                 if is_hovered {
-                    lerp_color(C_NODE_GREYED, C_TEXT, 0.55)
+                    lerp_color(C_NODE_GREYED, pal.on_surface, 0.55)
                 } else {
                     C_NODE_GREYED
                 }
@@ -1028,7 +1046,7 @@ pub fn render_globe_widget(
                 marker
                     .best_ping_ms
                     .map(|ms| ping_status_color(Some(ms)))
-                    .unwrap_or(C_ACCENT)
+                    .unwrap_or(pal.primary)
             };
 
             let (halo_r, core_r, halo_base_a, core_base_a) = if is_greyed_inactive && !is_hovered {
@@ -1065,7 +1083,7 @@ pub fn render_globe_widget(
             );
 
             if is_hovered {
-                p.circle_stroke(pm.pos, 7.5, Stroke::new(1.3, C_TEXT));
+                p.circle_stroke(pm.pos, 7.5, Stroke::new(1.3, pal.on_surface));
             } else if is_target {
                 p.circle_stroke(pm.pos, 6.4, Stroke::new(1.2, accent_tone));
             }
@@ -1129,7 +1147,15 @@ pub fn render_globe_widget(
                 ping_txt,
                 format_server_count_label(marker.server_count)
             );
-            paint_clamped_tooltip(&p, rect, caption_h, pm.pos, tip_text, C_ACCENT);
+            paint_clamped_tooltip(
+                &p,
+                rect,
+                caption_h,
+                pm.pos,
+                tip_text,
+                pal.surface_container_high,
+                pal.on_surface,
+            );
         } else if hovered_user {
             let tip_text = match inputs
                 .user_country
@@ -1139,7 +1165,15 @@ pub fn render_globe_widget(
                 Some(cc) => format!("Vị trí của bạn • {}", get_country_display(cc)),
                 None => "Vị trí hiện tại của bạn".to_owned(),
             };
-            paint_clamped_tooltip(&p, rect, caption_h, user_pos, tip_text, C_USER_ORIGIN_BLUE);
+            paint_clamped_tooltip(
+                &p,
+                rect,
+                caption_h,
+                user_pos,
+                tip_text,
+                pal.surface_container_high,
+                pal.on_surface,
+            );
         }
 
         // 8. Bottom 1-line instruction / status caption inside arena
@@ -1149,7 +1183,7 @@ pub fn render_globe_widget(
                     "Bấm để kết nối tới {} ({})",
                     markers[idx].display_name, markers[idx].best_server.name
                 ),
-                C_ACCENT,
+                pal.primary,
             )
         } else if hovered_user {
             (
@@ -1160,20 +1194,20 @@ pub fn render_globe_widget(
             if let Some(srv) = inputs.connected_server {
                 (
                     format!("WIREGUARD  •  Đang mã hóa qua {}", get_country_display(&srv.country)),
-                    C_TEXT_DIM,
+                    pal.on_surface_variant,
                 )
             } else {
-                ("WIREGUARD  •  KẾT NỐI MÃ HÓA".to_owned(), C_TEXT_DIM)
+                ("WIREGUARD  •  KẾT NỐI MÃ HÓA".to_owned(), pal.on_surface_variant)
             }
         } else if inputs.is_connecting {
             (
                 "WIREGUARD  •  Đang thiết lập đường hầm 3D...".to_owned(),
-                C_TEXT_DIM,
+                pal.on_surface_variant,
             )
         } else {
             (
                 "WIREGUARD  •  Kéo để xoay, bấm nước để kết nối".to_owned(),
-                C_TEXT_DIM,
+                pal.on_surface_variant,
             )
         };
         p.text(
@@ -1201,11 +1235,10 @@ pub fn render_globe_widget(
             || (globe.user_interacted && globe.idle_since_interaction >= AUTO_RECENTER_DELAY_SECS);
 
         if fast_anim {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(16));
+            ui.ctx().request_repaint();
         } else {
             ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(33));
+                .request_repaint_after(std::time::Duration::from_millis(16));
         }
     }
 
@@ -1218,11 +1251,12 @@ fn paint_clamped_tooltip(
     caption_h: f32,
     anchor: Pos2,
     tip_text: String,
-    border: Color32,
+    bg: Color32,
+    fg: Color32,
 ) {
     let font = FontId::proportional(11.0);
-    let galley = p.layout_no_wrap(tip_text, font, C_TEXT);
-    let pad = Vec2::new(8.0, 5.0);
+    let galley = p.layout_no_wrap(tip_text, font, fg);
+    let pad = Vec2::new(10.0, 6.0);
     let tip_size = galley.size() + pad * 2.0;
 
     let raw_x = anchor.x - tip_size.x * 0.5;
@@ -1238,14 +1272,8 @@ fn paint_clamped_tooltip(
         raw_y.clamp(rect.top() + 2.0, max_y),
     );
     let tip_rect = Rect::from_min_size(tip_pos, tip_size);
-    p.rect_filled(tip_rect, CornerRadius::same(7), C_SURFACE);
-    p.rect_stroke(
-        tip_rect,
-        CornerRadius::same(7),
-        Stroke::new(1.0, border),
-        egui::StrokeKind::Inside,
-    );
-    p.galley(tip_pos + pad, galley, C_TEXT);
+    p.rect_filled(tip_rect, CornerRadius::same(10), bg);
+    p.galley(tip_pos + pad, galley, fg);
 }
 
 #[cfg(test)]
@@ -2111,6 +2139,86 @@ mod tests {
         assert!(
             sg_text.contains("1 server") && !sg_text.contains("1 servers"),
             "singular tooltip must display '1 server', got: {sg_text}"
+        );
+    }
+
+    #[test]
+    fn test_connected_arc_lands_on_rendered_country_marker_not_divergent_city_coords() {
+        let us_west = mk_srv(
+            "US-FREE#22",
+            "US",
+            Some(188.0),
+            Some(47.0),
+            Some(37.3),
+            Some(-121.9),
+        );
+        let us_east = mk_srv(
+            "US-FREE#10",
+            "US",
+            Some(195.0),
+            Some(30.0),
+            Some(40.7),
+            Some(-74.0),
+        );
+        let servers = vec![us_west.clone(), us_east];
+        let expected_marker = build_country_markers(&servers)
+            .into_iter()
+            .find(|m| m.country_code == "US")
+            .expect("US country marker");
+        assert!(
+            (expected_marker.lat - 39.0).abs() < 1e-2
+                && (expected_marker.lon - (-97.95)).abs() < 1e-2
+        );
+
+        let ctx = egui::Context::default();
+        let mut globe = GlobeState::default();
+
+        // 1. Frame rendered before `servers` populates starts on `us_west` city coords.
+        let empty_inputs = GlobeRenderInputs {
+            servers: &[],
+            selected_server: Some(&us_west),
+            connected_server: Some(&us_west),
+            user_origin: DEFAULT_ORIGIN_COORDS,
+            user_country: Some("VN"),
+            is_connecting: false,
+            is_disconnecting: false,
+            tunnel_running: true,
+            tunnel_verified: true,
+            animations_enabled: false,
+            window_visible: true,
+        };
+        let _ = run_globe_frame(&ctx, 0.0, vec![], &empty_inputs, &mut globe);
+        let pre_flight = globe.flight.as_ref().expect("pre-flight created");
+        assert!((pre_flight.target.0 - 37.3).abs() < 1e-4);
+        assert!((pre_flight.target.1 - (-121.9)).abs() < 1e-4);
+
+        // 2. Once `servers` is populated, `flight.target` converges onto the rendered US marker.
+        let loaded_inputs = GlobeRenderInputs {
+            servers: &servers,
+            ..empty_inputs
+        };
+        let _ = run_globe_frame(&ctx, 0.05, vec![], &loaded_inputs, &mut globe);
+        let synced_flight = globe.flight.as_ref().expect("synced flight");
+        assert!(
+            (synced_flight.target.0 - expected_marker.lat).abs() < 1e-4
+                && (synced_flight.target.1 - expected_marker.lon).abs() < 1e-4,
+            "arc target {:?} must match rendered US marker ({}, {})",
+            synced_flight.target,
+            expected_marker.lat,
+            expected_marker.lon
+        );
+
+        // 3. Fresh connection with `servers` already populated lands directly on the US marker.
+        let mut fresh_globe = GlobeState::default();
+        let _ = run_globe_frame(&ctx, 0.1, vec![], &loaded_inputs, &mut fresh_globe);
+        let fresh_flight = fresh_globe.flight.as_ref().expect("fresh flight");
+        assert!(
+            (fresh_flight.target.0 - expected_marker.lat).abs() < 1e-4
+                && (fresh_flight.target.1 - expected_marker.lon).abs() < 1e-4,
+            "fresh arc target {:?} must match rendered US marker ({}, {})",
+            fresh_flight.target,
+            expected_marker.lat,
+            expected_marker.lon
         );
     }
 }

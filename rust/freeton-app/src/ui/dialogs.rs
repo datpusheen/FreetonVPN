@@ -2,10 +2,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use egui::{
-    Align, Color32, CornerRadius, CursorIcon, Key, Layout, Margin, Rect, RichText, ScrollArea,
-    Sense, TextEdit, TextStyle, Ui, Vec2,
+    Align, Color32, CornerRadius, CursorIcon, Key, Layout, Margin, Pos2, Rect, RichText,
+    ScrollArea, Sense, Stroke, StrokeKind, TextEdit, TextStyle, Ui, Vec2,
 };
-use freeton_core::storage::{ClientConfig, CredentialStore, DEFAULT_WG_ADDRESS};
+use freeton_core::storage::{ClientConfig, CredentialStore, UiThemeMode, DEFAULT_WG_ADDRESS};
 use freeton_core::wg::{validate_address_list, validate_dns_list, validate_wg_key};
 use freeton_core::{APP_NAME, APP_VERSION};
 use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
@@ -15,11 +15,11 @@ use crate::state::{
     ActiveDialog, AppState, NoticeLevel, ServiceHealthStatus, ServiceRepairPhase, SettingsDraft,
     StatusNotice, UpdateDialogPhase,
 };
-use crate::ui::home::ios_toggle_switch;
-use crate::ui::{
-    pill_button, rounded_card, PillStyle, C_ACCENT, C_BG, C_BORDER, C_CARD, C_CARD_HIGH, C_DANGER,
-    C_SUCCESS, C_SURFACE, C_TEXT, C_TEXT_DIM, C_TEXT_MUTED, C_WARNING,
+use crate::ui::m3::{
+    m3_disabled_button, m3_surface_card, m3_toggle_list_row, m3_tonal_button, paint_m3_icon,
+    paint_m3_ripple, M3Icon,
 };
+use crate::ui::theme::{palette, state_layer, M3Palette};
 
 pub const DEV_MODE_TAP_COUNT: u8 = 10;
 pub const DEV_MODE_TAP_WINDOW: Duration = Duration::from_secs(3);
@@ -218,27 +218,27 @@ pub fn format_byte_size(bytes: u64) -> String {
     }
 }
 
-fn format_key_status_line(draft: &SettingsDraft) -> (String, Color32) {
+fn format_key_status_line(draft: &SettingsDraft, pal: &M3Palette) -> (String, Color32) {
     if draft.expiration > 0 {
         let formatted = format_unix_timestamp_local(draft.expiration);
         (
             format!("● Trạng thái Key: {formatted} (Tự làm mới)"),
-            C_SUCCESS,
+            pal.success,
         )
     } else if draft.imported_from_conf {
         (
             "● Trạng thái Key: Đã nạp từ .conf (Key tĩnh)".to_owned(),
-            C_SUCCESS,
+            pal.success,
         )
     } else if !draft.private_key.trim().is_empty() {
         (
             "● Trạng thái Key: Vĩnh viễn / Tĩnh (Key tĩnh)".to_owned(),
-            C_SUCCESS,
+            pal.success,
         )
     } else {
         (
             "● Trạng thái Key: Chưa có Key (tự cấp khi kết nối)".to_owned(),
-            C_WARNING,
+            pal.warning,
         )
     }
 }
@@ -281,8 +281,9 @@ pub fn render_dialog_overlay(
         ctx.request_repaint();
     }
     let eased = crate::ui::modal_ease(open_t, is_open);
-    let backdrop_alpha = (185.0 * eased).round().clamp(0.0, 255.0) as u8;
-    let slide_y = 8.0 * (1.0 - eased);
+    let backdrop_alpha = (140.0 * eased).round().clamp(0.0, 255.0) as u8;
+    let slide_y = 12.0 * (1.0 - eased);
+    let pal = palette(ctx);
 
     let screen_rect = ctx.content_rect();
     egui::Area::new(egui::Id::unique("dialog_backdrop"))
@@ -308,16 +309,32 @@ pub fn render_dialog_overlay(
             ui.set_max_width(356.0);
             ui.set_max_height(574.0);
             ui.set_opacity(eased);
-            rounded_card(ui, C_CARD, C_BORDER, 14, Margin::same(14), |ui| {
-                ui.set_width(326.0);
+            let shadow_alpha = (95.0 * eased).round().clamp(0.0, 255.0) as u8;
+            egui::Frame::NONE
+                .fill(pal.surface_container_high)
+                .stroke(egui::Stroke::NONE)
+                .corner_radius(egui::CornerRadius::same(28))
+                .inner_margin(Margin::same(16))
+                .shadow(egui::Shadow {
+                    offset: [0, 6],
+                    blur: 22,
+                    spread: 0,
+                    color: Color32::from_black_alpha(shadow_alpha),
+                })
+                .show(ui, |ui| {
+                    ui.set_width(324.0);
                 match dialog {
                     ActiveDialog::None => {}
-                    ActiveDialog::LogoutConfirm => render_logout_confirm_dialog(ui, state, store),
-                    ActiveDialog::About => render_about_dialog(ui, state),
-                    ActiveDialog::Settings => render_settings_dialog(ctx, ui, state),
-                    ActiveDialog::Update => render_update_dialog(ctx, ui, state),
-                    ActiveDialog::ServiceRepair => render_service_repair_dialog(ctx, ui, state),
-                    ActiveDialog::ErrorDetail => render_error_detail_dialog(ui, state),
+                    ActiveDialog::LogoutConfirm => {
+                        render_logout_confirm_dialog(ui, state, store, &pal, anim_on)
+                    }
+                    ActiveDialog::About => render_about_dialog(ui, state, &pal, anim_on),
+                    ActiveDialog::Settings => render_settings_dialog(ctx, ui, state, &pal),
+                    ActiveDialog::Update => render_update_dialog(ctx, ui, state, &pal),
+                    ActiveDialog::ServiceRepair => {
+                        render_service_repair_dialog(ctx, ui, state, &pal)
+                    }
+                    ActiveDialog::ErrorDetail => render_error_detail_dialog(ui, state, &pal),
                 }
             })
         });
@@ -328,48 +345,87 @@ pub fn render_dialog_overlay(
     }
 }
 
-fn render_logout_confirm_dialog(ui: &mut Ui, state: &mut AppState, store: &dyn CredentialStore) {
-    ui.label(RichText::new("Tài khoản").size(15.0).strong().color(C_TEXT));
+fn render_section_header(ui: &mut Ui, icon: M3Icon, title: &str, color: Color32) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let (ic_rect, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
+        paint_m3_icon(ui.painter(), ic_rect.center(), 12.5, icon, color, 0.0);
+        ui.label(crate::ui::semibold_text(ui.ctx(), title, 10.8, color));
+    });
+}
+
+fn render_logout_confirm_dialog(
+    ui: &mut Ui,
+    state: &mut AppState,
+    store: &dyn CredentialStore,
+    pal: &M3Palette,
+    anim_on: bool,
+) {
+    ui.label(crate::ui::semibold_text(
+        ui.ctx(),
+        "Tài khoản",
+        16.0,
+        pal.on_surface,
+    ));
     ui.add_space(8.0);
     ui.label(
         RichText::new("Đang lưu phiên đăng nhập.\n\nBạn có muốn đăng xuất để đổi tài khoản không?")
             .size(12.0)
-            .color(C_TEXT_MUTED),
+            .color(pal.on_surface_variant),
     );
-    ui.add_space(14.0);
+    ui.add_space(16.0);
     ui.horizontal(|ui| {
         let gap = 8.0;
         ui.spacing_mut().item_spacing.x = gap;
         let half_w = ((ui.available_width() - gap) * 0.5).max(100.0);
-        if pill_button(ui, "Hủy", Some(half_w), PillStyle::secondary(32.0)).clicked() {
+        if m3_tonal_button(
+            ui,
+            None,
+            "Hủy",
+            Some(half_w),
+            36.0,
+            pal.surface_container_highest,
+            pal.on_surface,
+            pal.on_surface,
+            anim_on,
+        )
+        .clicked()
+        {
             state.close_dialog();
         }
-        let danger_style = PillStyle {
-            bg: C_DANGER,
-            fg: Color32::BLACK,
-            border: C_DANGER,
-            hover_bg: Color32::from_rgb(0xf4, 0xb8, 0xb8),
-            hover_fg: Color32::BLACK,
-            hover_border: C_DANGER,
-            ..PillStyle::accent(32.0)
-        };
-        if pill_button(ui, "Đăng xuất", Some(half_w), danger_style).clicked() {
+        if m3_tonal_button(
+            ui,
+            Some(M3Icon::Logout),
+            "Đăng xuất",
+            Some(half_w),
+            36.0,
+            pal.error_container,
+            pal.on_error_container,
+            pal.error,
+            anim_on,
+        )
+        .clicked()
+        {
             state.request_logout(store);
         }
     });
 }
 
-fn render_about_dialog(ui: &mut Ui, state: &mut AppState) {
+fn render_about_dialog(ui: &mut Ui, state: &mut AppState, pal: &M3Palette, anim_on: bool) {
     ui.vertical_centered(|ui| {
-        crate::ui::render_brand_logo(ui, 42.0);
-        ui.add_space(4.0);
-        ui.label(RichText::new(APP_NAME).size(17.0).strong().color(C_TEXT));
+        crate::ui::render_brand_logo(ui, 44.0);
+        ui.add_space(6.0);
+        ui.label(crate::ui::semibold_text(
+            ui.ctx(),
+            APP_NAME,
+            17.5,
+            pal.on_surface,
+        ));
         let ver_resp = ui
             .label(
                 RichText::new(format!("by pishun • v{APP_VERSION}"))
                     .size(11.5)
-                    .italics()
-                    .color(C_ACCENT),
+                    .color(pal.primary),
             )
             .interact(Sense::click());
         if ver_resp.clicked() && state.settings_dev_taps.register_tap(Instant::now()) {
@@ -382,16 +438,16 @@ fn render_about_dialog(ui: &mut Ui, state: &mut AppState) {
             "Phần mềm kết nối WireGuard tốc độ cao, siêu nhẹ cho các cụm máy chủ Proton VPN Free với thuật toán tự động chọn node tối ưu.",
         )
         .size(11.5)
-        .color(C_TEXT_MUTED),
+        .color(pal.on_surface_variant),
     );
     ui.add_space(10.0);
-    rounded_card(ui, C_CARD_HIGH, C_BORDER, 10, Margin::same(10), |ui| {
+    m3_surface_card(ui, pal.surface_container, 18, Margin::same(12), |ui| {
         ui.set_width(ui.available_width());
         ui.label(
             RichText::new("TUYÊN BỐ PHÁP LÝ (LEGAL DISCLAIMER)")
                 .size(10.0)
                 .strong()
-                .color(C_TEXT_DIM),
+                .color(pal.on_surface_variant),
         );
         ui.add_space(4.0);
         ui.label(
@@ -399,7 +455,7 @@ fn render_about_dialog(ui: &mut Ui, state: &mut AppState) {
                 "Freeton VPN là một dự án mã nguồn mở độc lập và KHÔNG thuộc sở hữu, KHÔNG liên kết, cũng như KHÔNG được ủy quyền hay tài trợ bởi Proton AG hoặc Proton VPN. Tất cả tên nhãn hiệu, logo và thương hiệu đều thuộc bản quyền của chủ sở hữu tương ứng.",
             )
             .size(10.5)
-            .color(C_TEXT_MUTED),
+            .color(pal.on_surface_variant),
         );
     });
 
@@ -408,63 +464,107 @@ fn render_about_dialog(ui: &mut Ui, state: &mut AppState) {
         ui.label(
             RichText::new("● Đang kiểm tra phiên bản mới...")
                 .size(11.0)
-                .color(C_ACCENT),
+                .color(pal.primary),
         );
     } else if let Some(msg) = &state.update_check_message {
         ui.add_space(8.0);
-        rounded_card(ui, C_SURFACE, C_BORDER, 8, Margin::same(8), |ui| {
+        m3_surface_card(ui, pal.surface_container, 14, Margin::same(10), |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new(msg).size(11.0).color(C_TEXT_MUTED));
+            ui.label(RichText::new(msg).size(11.0).color(pal.on_surface_variant));
         });
     }
 
-    ui.add_space(12.0);
+    ui.add_space(14.0);
     ui.horizontal(|ui| {
         let gap = 8.0;
         ui.spacing_mut().item_spacing.x = gap;
         let total_w = ui.available_width();
-        let left_w = ((total_w - gap) * 0.56).round().max(150.0);
-        let right_w = (total_w - gap - left_w).max(100.0);
+        let left_w = ((total_w - gap) * 0.58).round().max(152.0);
+        let right_w = (total_w - gap - left_w).max(96.0);
         let chk_label = if state.update_check_pending {
             "Đang kiểm tra..."
         } else {
-            "🔄 Kiểm tra bản mới"
+            "Kiểm tra bản mới"
         };
-        if pill_button(ui, chk_label, Some(left_w), PillStyle::secondary(32.0)).clicked()
+        if m3_tonal_button(
+            ui,
+            Some(M3Icon::Refresh),
+            chk_label,
+            Some(left_w),
+            36.0,
+            pal.secondary_container,
+            pal.on_secondary_container,
+            pal.primary,
+            anim_on,
+        )
+        .clicked()
             && !state.update_check_pending
         {
             state.check_for_updates(true);
         }
-        if pill_button(ui, "Đóng", Some(right_w), PillStyle::accent(32.0)).clicked() {
+        if m3_tonal_button(
+            ui,
+            None,
+            "Đóng",
+            Some(right_w),
+            36.0,
+            pal.primary,
+            pal.on_primary,
+            pal.on_primary,
+            anim_on,
+        )
+        .clicked()
+        {
             state.close_dialog();
         }
     });
 }
 
-fn render_settings_dialog(ctx: &egui::Context, ui: &mut Ui, state: &mut AppState) {
+fn render_settings_dialog(
+    ctx: &egui::Context,
+    ui: &mut Ui,
+    state: &mut AppState,
+    pal: &M3Palette,
+) {
+    let anim = state.client_config.animations_enabled;
+
     ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let (ic_rect, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
+        paint_m3_icon(
+            ui.painter(),
+            ic_rect.center(),
+            16.0,
+            M3Icon::Settings,
+            pal.primary,
+            0.0,
+        );
         let title_resp = ui
-            .label(
-                RichText::new("⚙️ Cài Đặt Hệ Thống")
-                    .size(15.0)
-                    .strong()
-                    .color(C_TEXT),
-            )
+            .label(crate::ui::semibold_text(
+                ui.ctx(),
+                "Cài Đặt Hệ Thống",
+                15.5,
+                pal.on_surface,
+            ))
             .interact(Sense::click());
         if title_resp.clicked() && state.settings_dev_taps.register_tap(Instant::now()) {
             state.toggle_dev_mode();
         }
         if state.client_config.debug_mode {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let badge_style = PillStyle {
-                    radius: 6,
-                    font_size: 10.0,
-                    pad_x: 8.0,
-                    ..PillStyle::accent(22.0)
-                };
-                if pill_button(ui, "🛠️ DEV MODE", Some(88.0), badge_style)
-                    .on_hover_text("Nhấn để tắt Dev Mode (hoặc bấm 10 lần vào tiêu đề để bật/tắt)")
-                    .clicked()
+                if m3_tonal_button(
+                    ui,
+                    None,
+                    "DEV MODE",
+                    Some(82.0),
+                    24.0,
+                    pal.primary_container,
+                    pal.on_primary_container,
+                    pal.primary,
+                    anim,
+                )
+                .on_hover_text("Nhấn để tắt Dev Mode (hoặc bấm 10 lần vào tiêu đề để bật/tắt)")
+                .clicked()
                 {
                     state.toggle_dev_mode();
                 }
@@ -474,80 +574,100 @@ fn render_settings_dialog(ctx: &egui::Context, ui: &mut Ui, state: &mut AppState
 
     if let Some(notice) = state.settings_status_msg.clone() {
         ui.add_space(6.0);
-        let color = match notice.level {
-            NoticeLevel::Success => C_SUCCESS,
-            NoticeLevel::Warning => C_WARNING,
-            NoticeLevel::Error => C_DANGER,
-            NoticeLevel::Info => C_ACCENT,
+        let (bg, fg) = match notice.level {
+            NoticeLevel::Success => (pal.success_container, pal.on_success_container),
+            NoticeLevel::Warning => (pal.warning_container, pal.on_warning_container),
+            NoticeLevel::Error => (pal.error_container, pal.on_error_container),
+            NoticeLevel::Info => (pal.surface_container, pal.on_surface),
         };
-        rounded_card(ui, C_SURFACE, color, 8, Margin::symmetric(8, 6), |ui| {
+        m3_surface_card(ui, bg, 14, Margin::symmetric(10, 8), |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new(&notice.text).size(10.5).color(color));
+            ui.label(RichText::new(&notice.text).size(10.5).color(fg));
         });
     }
 
     ui.add_space(8.0);
-    let anim = state.client_config.animations_enabled;
 
     ScrollArea::vertical()
         .id_salt("settings_dialog_scroll")
-        .max_height(390.0)
+        .max_height(386.0)
         .auto_shrink([false, true])
         .show(ui, |ui| {
-            let section_w = (ui.available_width() - 6.0).max(120.0);
+            // Each section card adds Margin::same(12) (24px horizontal) around its content.
+            let section_w = (ui.available_width() - 6.0 - 24.0).max(120.0);
             if state.client_config.debug_mode {
-                rounded_card(ui, C_SURFACE, C_BORDER, 10, Margin::same(10), |ui| {
+                m3_surface_card(ui, pal.surface_container, 18, Margin::same(12), |ui| {
                     ui.set_width(section_w);
-                    ui.label(
-                        RichText::new("🛠️ CÀI ĐẶT DEV (DEV MODE)")
-                            .size(10.0)
-                            .strong()
-                            .color(C_ACCENT),
+                    render_section_header(
+                        ui,
+                        M3Icon::Terminal,
+                        "CÀI ĐẶT DEV (DEV MODE)",
+                        pal.primary,
                     );
                     ui.add_space(6.0);
-                    ui.label(
-                        RichText::new("UPDATE MANIFEST URL (ĐỂ TRỐNG = PRODUCTION)")
-                            .size(9.5)
-                            .strong()
-                            .color(C_TEXT_MUTED),
+                    ui.label(crate::ui::semibold_text(
+                        ui.ctx(),
+                        "UPDATE MANIFEST URL (ĐỂ TRỐNG = PRODUCTION)",
+                        10.2,
+                        pal.on_surface_variant,
+                    ));
+                    ui.add_space(3.0);
+                    m3_surface_card(
+                        ui,
+                        pal.surface_container_low,
+                        12,
+                        Margin::symmetric(10, 6),
+                        |ui| {
+                            let url_w = ui.available_width().max(80.0);
+                            ui.add_sized(
+                                Vec2::new(url_w, 20.0),
+                                TextEdit::singleline(&mut state.settings_draft.custom_update_url)
+                                    .frame(egui::Frame::NONE)
+                                    .font(TextStyle::Monospace)
+                                    .desired_width(url_w)
+                                    .hint_text(
+                                        "https://... hoặc http://127.0.0.1:8000/version-rust.json",
+                                    )
+                                    .text_color(pal.on_surface),
+                            );
+                        },
                     );
-                    ui.add_space(2.0);
-                    rounded_card(ui, C_BG, C_BORDER, 8, Margin::symmetric(8, 5), |ui| {
-                        let url_w = ui.available_width().max(80.0);
-                        ui.add_sized(
-                            Vec2::new(url_w, 20.0),
-                            TextEdit::singleline(&mut state.settings_draft.custom_update_url)
-                                .frame(egui::Frame::NONE)
-                                .font(TextStyle::Monospace)
-                                .desired_width(url_w)
-                                .hint_text("https://... hoặc http://127.0.0.1:8000/version-rust.json")
-                                .text_color(C_TEXT),
-                        );
-                    });
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
                         let half_w = ((ui.available_width() - 6.0) * 0.5).max(100.0);
-                        let reset_style = PillStyle {
-                            font_size: 11.0,
-                            pad_x: 6.0,
-                            ..PillStyle::secondary(28.0)
-                        };
-                        if pill_button(ui, "↺ Mặc định", Some(half_w), reset_style).clicked() {
+                        if m3_tonal_button(
+                            ui,
+                            None,
+                            "Mặc định",
+                            Some(half_w),
+                            30.0,
+                            pal.surface_container_highest,
+                            pal.on_surface,
+                            pal.on_surface,
+                            anim,
+                        )
+                        .clicked()
+                        {
                             state.settings_draft.custom_update_url.clear();
                         }
                         let test_lbl = if state.update_check_pending {
                             "Đang kiểm tra..."
                         } else {
-                            "🔄 Kiểm tra URL này"
+                            "Kiểm tra URL"
                         };
-                        let test_style = PillStyle {
-                            fg: C_ACCENT,
-                            font_size: 11.0,
-                            pad_x: 6.0,
-                            ..PillStyle::secondary(28.0)
-                        };
-                        if pill_button(ui, test_lbl, Some(half_w), test_style).clicked()
+                        if m3_tonal_button(
+                            ui,
+                            Some(M3Icon::Refresh),
+                            test_lbl,
+                            Some(half_w),
+                            30.0,
+                            pal.secondary_container,
+                            pal.on_secondary_container,
+                            pal.primary,
+                            anim,
+                        )
+                        .clicked()
                             && !state.update_check_pending
                         {
                             let draft_url = state.settings_draft.custom_update_url.clone();
@@ -558,28 +678,37 @@ fn render_settings_dialog(ctx: &egui::Context, ui: &mut Ui, state: &mut AppState
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
                         let half_w = ((ui.available_width() - 6.0) * 0.5).max(100.0);
-                        let cli_style = PillStyle {
-                            fg: C_ACCENT,
-                            font_size: 11.0,
-                            pad_x: 6.0,
-                            ..PillStyle::secondary(28.0)
-                        };
-                        if pill_button(ui, "🖥️ Log Realtime (CLI)", Some(half_w), cli_style)
-                            .on_hover_text(
-                                "Mở cửa sổ PowerShell CLI theo dõi log app và service theo thời gian thực",
-                            )
-                            .clicked()
+                        if m3_tonal_button(
+                            ui,
+                            Some(M3Icon::Terminal),
+                            "Log Realtime (CLI)",
+                            Some(half_w),
+                            30.0,
+                            pal.secondary_container,
+                            pal.on_secondary_container,
+                            pal.primary,
+                            anim,
+                        )
+                        .on_hover_text(
+                            "Mở cửa sổ PowerShell CLI theo dõi log app và service theo thời gian thực",
+                        )
+                        .clicked()
                         {
                             state.open_realtime_log_cli();
                         }
-                        let folder_style = PillStyle {
-                            font_size: 11.0,
-                            pad_x: 6.0,
-                            ..PillStyle::secondary(28.0)
-                        };
-                        if pill_button(ui, "📂 Mở thư mục Log", Some(half_w), folder_style)
-                            .on_hover_text("Mở thư mục chứa file log trong File Explorer")
-                            .clicked()
+                        if m3_tonal_button(
+                            ui,
+                            Some(M3Icon::Folder),
+                            "Mở thư mục Log",
+                            Some(half_w),
+                            30.0,
+                            pal.surface_container_highest,
+                            pal.on_surface,
+                            pal.on_surface,
+                            anim,
+                        )
+                        .on_hover_text("Mở thư mục chứa file log trong File Explorer")
+                        .clicked()
                         {
                             state.open_log_folder();
                         }
@@ -589,108 +718,136 @@ fn render_settings_dialog(ctx: &egui::Context, ui: &mut Ui, state: &mut AppState
             }
 
             // Section 1: App Settings
-            rounded_card(ui, C_SURFACE, C_BORDER, 10, Margin::same(10), |ui| {
+            m3_surface_card(ui, pal.surface_container, 18, Margin::same(12), |ui| {
                 ui.set_width(section_w);
-                ui.label(
-                    RichText::new("⚙️ CÀI ĐẶT ỨNG DỤNG")
-                        .size(10.0)
-                        .strong()
-                        .color(C_ACCENT),
-                );
+                render_section_header(ui, M3Icon::Settings, "CÀI ĐẶT ỨNG DỤNG", pal.primary);
                 ui.add_space(6.0);
 
-                ui.horizontal(|ui| {
-                    let lbl = ui
-                        .label(
-                            RichText::new("Khởi động cùng Windows (Startup)")
-                                .size(11.5)
-                                .color(C_TEXT),
-                        )
-                        .interact(Sense::click())
-                        .on_hover_cursor(CursorIcon::PointingHand);
-                    let mut toggled = lbl.clicked();
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ios_toggle_switch(
-                            ui,
-                            "settings_startup_toggle",
-                            state.settings_draft.startup_enabled,
-                            false,
-                            anim,
-                            Vec2::new(40.0, 22.0),
-                        )
-                        .clicked()
-                        {
-                            toggled = true;
-                        }
-                    });
-                    if toggled {
-                        state.settings_draft.startup_enabled =
-                            !state.settings_draft.startup_enabled;
-                        state.settings_draft.startup_dirty = true;
-                    }
-                });
+                if m3_toggle_list_row(
+                    ui,
+                    "settings_startup_toggle",
+                    "Khởi động cùng Windows (Startup)",
+                    state.settings_draft.startup_enabled,
+                    anim,
+                ) {
+                    state.settings_draft.startup_enabled =
+                        !state.settings_draft.startup_enabled;
+                    state.settings_draft.startup_dirty = true;
+                }
                 ui.add_space(4.0);
 
-                ui.horizontal(|ui| {
-                    let lbl = ui
-                        .label(
-                            RichText::new("Hiệu ứng chuyển động (Animations)")
-                                .size(11.5)
-                                .color(C_TEXT),
-                        )
-                        .interact(Sense::click())
-                        .on_hover_cursor(CursorIcon::PointingHand);
-                    let mut toggled = lbl.clicked();
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ios_toggle_switch(
-                            ui,
-                            "settings_animations_toggle",
-                            state.settings_draft.animations_enabled,
-                            false,
-                            anim,
-                            Vec2::new(40.0, 22.0),
-                        )
-                        .clicked()
-                        {
-                            toggled = true;
-                        }
-                    });
-                    if toggled {
-                        state.settings_draft.animations_enabled =
-                            !state.settings_draft.animations_enabled;
-                    }
-                });
-                ui.add_space(4.0);
+                if m3_toggle_list_row(
+                    ui,
+                    "settings_animations_toggle",
+                    "Hiệu ứng chuyển động (Animations)",
+                    state.settings_draft.animations_enabled,
+                    anim,
+                ) {
+                    state.settings_draft.animations_enabled =
+                        !state.settings_draft.animations_enabled;
+                }
+                ui.add_space(6.0);
 
+                // Material 3 Color Palette Picker (live preview)
+                ui.label(
+                    RichText::new("Bảng màu (Material 3)")
+                        .size(11.0)
+                        .color(pal.on_surface_variant),
+                );
+                ui.add_space(4.0);
+                let sys_dot = state
+                    .cached_windows_accent
+                    .map(|(r, g, b)| Color32::from_rgb(r, g, b))
+                    .unwrap_or(Color32::from_rgb(0x60, 0xA5, 0xFA));
+                let theme_choices: [(&str, UiThemeMode, Color32, bool); 4] = [
+                    ("Teal", UiThemeMode::Teal, Color32::from_rgb(0x80, 0xD5, 0xC6), false),
+                    ("Tím", UiThemeMode::Purple, Color32::from_rgb(0xCF, 0xBC, 0xFF), false),
+                    ("OLED", UiThemeMode::Oled, Color32::BLACK, true),
+                    ("Windows", UiThemeMode::System, sys_dot, false),
+                ];
                 ui.horizontal(|ui| {
-                    let lbl = ui
-                        .label(
-                            RichText::new("Tự động kiểm tra bản cập nhật")
-                                .size(11.5)
-                                .color(C_TEXT),
-                        )
-                        .interact(Sense::click())
-                        .on_hover_cursor(CursorIcon::PointingHand);
-                    let mut toggled = lbl.clicked();
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ios_toggle_switch(
-                            ui,
-                            "settings_auto_update_toggle",
-                            state.settings_draft.auto_check_update,
-                            false,
-                            anim,
-                            Vec2::new(40.0, 22.0),
-                        )
-                        .clicked()
-                        {
-                            toggled = true;
+                    let gap = 5.0;
+                    ui.spacing_mut().item_spacing.x = gap;
+                    let total_w = ui.available_width();
+                    let chip_w = ((total_w - gap * 3.0) / 4.0).max(52.0);
+                    for (label, mode, dot_col, oled_ring) in theme_choices {
+                        let selected = state.settings_draft.ui_theme == mode;
+                        let (chip_rect, chip_resp) =
+                            ui.allocate_exact_size(Vec2::new(chip_w, 26.0), Sense::click());
+                        let chip_resp = chip_resp.on_hover_cursor(CursorIcon::PointingHand);
+                        let hover_t = ui.ctx().animate_bool_with_time(
+                            chip_resp.id.with("theme_hover"),
+                            chip_resp.hovered(),
+                            if anim { 0.12 } else { 0.0 },
+                        );
+                        if ui.is_rect_visible(chip_rect) {
+                            let p = ui.painter();
+                            let cr = CornerRadius::same(13);
+                            let base_bg = if selected {
+                                pal.secondary_container
+                            } else {
+                                pal.surface_container_highest
+                            };
+                            let bg = state_layer(base_bg, pal.on_surface, 0.08 * hover_t);
+                            p.rect_filled(chip_rect, cr, bg);
+                            if selected {
+                                p.rect_stroke(
+                                    chip_rect,
+                                    cr,
+                                    Stroke::new(1.2, pal.primary),
+                                    StrokeKind::Inside,
+                                );
+                            }
+                            paint_m3_ripple(ui, chip_rect, cr, &chip_resp, pal.primary, anim);
+
+                            let fg = if selected {
+                                pal.on_secondary_container
+                            } else {
+                                pal.on_surface_variant
+                            };
+                            let galley = p.layout_no_wrap(
+                                label.to_owned(),
+                                crate::ui::semibold_font(ui.ctx(), 10.5),
+                                fg,
+                            );
+                            let dot_d = 8.0;
+                            let content_w = dot_d + 5.0 + galley.size().x;
+                            let start_x = chip_rect.center().x - content_w * 0.5;
+                            let dot_c = Pos2::new(start_x + dot_d * 0.5, chip_rect.center().y);
+                            p.circle_filled(dot_c, dot_d * 0.5, dot_col);
+                            if oled_ring {
+                                p.circle_stroke(
+                                    dot_c,
+                                    dot_d * 0.5,
+                                    Stroke::new(1.1, Color32::from_rgb(0x80, 0xD5, 0xC6)),
+                                );
+                            }
+                            p.galley(
+                                Pos2::new(
+                                    start_x + dot_d + 5.0,
+                                    chip_rect.center().y - galley.size().y * 0.5,
+                                ),
+                                galley,
+                                fg,
+                            );
                         }
-                    });
-                    if toggled {
-                        state.settings_draft.auto_check_update =
-                            !state.settings_draft.auto_check_update;
+                        if chip_resp.clicked() {
+                            state.settings_draft.ui_theme = mode;
+                        }
                     }
                 });
+                ui.add_space(6.0);
+
+                if m3_toggle_list_row(
+                    ui,
+                    "settings_auto_update_toggle",
+                    "Tự động kiểm tra bản cập nhật",
+                    state.settings_draft.auto_check_update,
+                    anim,
+                ) {
+                    state.settings_draft.auto_check_update =
+                        !state.settings_draft.auto_check_update;
+                }
                 ui.add_space(8.0);
 
                 ui.horizontal(|ui| {
@@ -699,25 +856,36 @@ fn render_settings_dialog(ctx: &egui::Context, ui: &mut Ui, state: &mut AppState
                     let upd_lbl = if state.update_check_pending {
                         "Đang kiểm tra..."
                     } else {
-                        "🔄 Kiểm tra bản mới"
+                        "Kiểm tra bản mới"
                     };
-                    let btn_style = PillStyle {
-                        font_size: 11.0,
-                        pad_x: 6.0,
-                        ..PillStyle::secondary(28.0)
-                    };
-                    if pill_button(ui, upd_lbl, Some(half_w), btn_style).clicked()
+                    if m3_tonal_button(
+                        ui,
+                        Some(M3Icon::Refresh),
+                        upd_lbl,
+                        Some(half_w),
+                        30.0,
+                        pal.surface_container_highest,
+                        pal.on_surface,
+                        pal.primary,
+                        anim,
+                    )
+                    .clicked()
                         && !state.update_check_pending
                     {
                         state.check_for_updates(true);
                     }
-                    let svc_btn_style = PillStyle {
-                        fg: C_ACCENT,
-                        font_size: 11.0,
-                        pad_x: 6.0,
-                        ..PillStyle::secondary(28.0)
-                    };
-                    if pill_button(ui, "🛠️ Sửa dịch vụ VPN", Some(half_w), svc_btn_style).clicked()
+                    if m3_tonal_button(
+                        ui,
+                        Some(M3Icon::Wrench),
+                        "Sửa dịch vụ VPN",
+                        Some(half_w),
+                        30.0,
+                        pal.secondary_container,
+                        pal.on_secondary_container,
+                        pal.primary,
+                        anim,
+                    )
+                    .clicked()
                     {
                         state.open_service_repair_dialog();
                     }
@@ -725,32 +893,32 @@ fn render_settings_dialog(ctx: &egui::Context, ui: &mut Ui, state: &mut AppState
 
                 if let Some(msg) = &state.update_check_message {
                     ui.add_space(6.0);
-                    ui.label(RichText::new(msg).size(10.5).color(C_TEXT_MUTED));
+                    ui.label(RichText::new(msg).size(10.5).color(pal.on_surface_variant));
                 }
             });
 
             ui.add_space(8.0);
 
             // Section 2: Service Health & Repair
-            rounded_card(ui, C_SURFACE, C_BORDER, 10, Margin::same(10), |ui| {
+            m3_surface_card(ui, pal.surface_container, 18, Margin::same(12), |ui| {
                 ui.set_width(section_w);
-                ui.label(
-                    RichText::new("🔧 DỊCH VỤ NỀN WIREGUARD")
-                        .size(10.0)
-                        .strong()
-                        .color(C_ACCENT),
+                render_section_header(
+                    ui,
+                    M3Icon::Wrench,
+                    "DỊCH VỤ NỀN WIREGUARD",
+                    pal.primary,
                 );
                 ui.add_space(4.0);
 
                 let (svc_label, svc_color) = match &state.service_health {
                     ServiceHealthStatus::Healthy => {
-                        ("● FreetonVPNService: Đang hoạt động", C_SUCCESS)
+                        ("● FreetonVPNService: Đang hoạt động", pal.success)
                     }
                     ServiceHealthStatus::Unavailable(_) => {
-                        ("⚠ FreetonVPNService: Chưa sẵn sàng", C_WARNING)
+                        ("⚠ FreetonVPNService: Chưa sẵn sàng", pal.warning)
                     }
                     ServiceHealthStatus::Unknown => {
-                        ("○ FreetonVPNService: Đang kiểm tra...", C_TEXT_MUTED)
+                        ("○ FreetonVPNService: Đang kiểm tra...", pal.on_surface_variant)
                     }
                 };
                 ui.label(
@@ -763,17 +931,17 @@ fn render_settings_dialog(ctx: &egui::Context, ui: &mut Ui, state: &mut AppState
                 if state.service_repair_phase == ServiceRepairPhase::LaunchingAndWaiting {
                     ui.add_space(4.0);
                     ui.label(
-                        RichText::new("⏳ Đang chạy FreetonVPNService.exe --install (UAC)...")
+                        RichText::new("Đang chạy FreetonVPNService.exe --install (UAC)...")
                             .size(10.5)
-                            .color(C_ACCENT),
+                            .color(pal.primary),
                     );
                     ctx.request_repaint_after(Duration::from_millis(200));
                 } else if let ServiceRepairPhase::Failed(err) = &state.service_repair_phase {
                     ui.add_space(4.0);
                     ui.label(
-                        RichText::new(format!("❌ {err}"))
+                        RichText::new(format!("Lỗi: {err}"))
                             .size(10.5)
-                            .color(C_DANGER),
+                            .color(pal.error),
                     );
                 }
 
@@ -783,39 +951,52 @@ fn render_settings_dialog(ctx: &egui::Context, ui: &mut Ui, state: &mut AppState
                         matches!(state.service_health, ServiceHealthStatus::Unavailable(_));
                     let repairing =
                         state.service_repair_phase == ServiceRepairPhase::LaunchingAndWaiting;
-                    let repair_w = if is_unavailable { 172.0 } else { 150.0 };
-                    let repair_style = if is_unavailable {
-                        PillStyle {
-                            font_size: 11.0,
-                            radius: 8,
-                            pad_x: 8.0,
-                            ..PillStyle::accent(28.0)
-                        }
-                    } else {
-                        PillStyle {
-                            font_size: 11.0,
-                            pad_x: 8.0,
-                            ..PillStyle::secondary(28.0)
-                        }
-                    };
+                    let repair_w = if is_unavailable { 168.0 } else { 148.0 };
                     let repair_lbl = if repairing {
                         "Đang cài đặt..."
                     } else {
-                        "🔧 Sửa dịch vụ (UAC)"
+                        "Sửa dịch vụ (UAC)"
                     };
-                    if pill_button(ui, repair_lbl, Some(repair_w), repair_style).clicked()
+                    let (r_bg, r_fg, r_ov) = if is_unavailable {
+                        (pal.primary, pal.on_primary, pal.on_primary)
+                    } else {
+                        (
+                            pal.surface_container_highest,
+                            pal.on_surface,
+                            pal.primary,
+                        )
+                    };
+                    if m3_tonal_button(
+                        ui,
+                        Some(M3Icon::Wrench),
+                        repair_lbl,
+                        Some(repair_w),
+                        30.0,
+                        r_bg,
+                        r_fg,
+                        r_ov,
+                        anim,
+                    )
+                    .clicked()
                         && !repairing
                     {
                         state.start_service_repair();
                     }
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let recheck_style = PillStyle {
-                            font_size: 11.0,
-                            pad_x: 8.0,
-                            ..PillStyle::secondary(28.0)
-                        };
-                        if pill_button(ui, "↻ Kiểm tra", Some(96.0), recheck_style).clicked() {
+                        if m3_tonal_button(
+                            ui,
+                            Some(M3Icon::Refresh),
+                            "Kiểm tra",
+                            Some(96.0),
+                            30.0,
+                            pal.surface_container_highest,
+                            pal.on_surface,
+                            pal.primary,
+                            anim,
+                        )
+                        .clicked()
+                        {
                             state.request_status_refresh();
                         }
                     });
@@ -825,17 +1006,17 @@ fn render_settings_dialog(ctx: &egui::Context, ui: &mut Ui, state: &mut AppState
             ui.add_space(8.0);
 
             // Section 3: WireGuard & Network
-            rounded_card(ui, C_SURFACE, C_BORDER, 10, Margin::same(10), |ui| {
+            m3_surface_card(ui, pal.surface_container, 18, Margin::same(12), |ui| {
                 ui.set_width(section_w);
-                ui.label(
-                    RichText::new("🛡️ CÀI ĐẶT WIREGUARD & MẠNG")
-                        .size(10.0)
-                        .strong()
-                        .color(C_ACCENT),
+                render_section_header(
+                    ui,
+                    M3Icon::Shield,
+                    "CÀI ĐẶT WIREGUARD & MẠNG",
+                    pal.primary,
                 );
                 ui.add_space(4.0);
 
-                let (exp_text, exp_color) = format_key_status_line(&state.settings_draft);
+                let (exp_text, exp_color) = format_key_status_line(&state.settings_draft, pal);
                 ui.label(RichText::new(exp_text).size(11.0).strong().color(exp_color));
 
                 if state.settings_draft.address.trim() != DEFAULT_WG_ADDRESS
@@ -844,7 +1025,7 @@ fn render_settings_dialog(ctx: &egui::Context, ui: &mut Ui, state: &mut AppState
                     ui.label(
                         RichText::new(format!("Interface IP: {}", state.settings_draft.address))
                             .size(10.0)
-                            .color(C_TEXT_DIM),
+                            .color(pal.on_surface_variant),
                     );
                 }
 
@@ -855,53 +1036,72 @@ fn render_settings_dialog(ctx: &egui::Context, ui: &mut Ui, state: &mut AppState
                     let key_lbl = if state.settings_key_fetching {
                         "Đang cấp Key..."
                     } else {
-                        "⚡ Cấp Key mới (API)"
+                        "Cấp Key mới (API)"
                     };
-                    let key_style = PillStyle {
-                        fg: C_ACCENT,
-                        font_size: 11.0,
-                        pad_x: 6.0,
-                        ..PillStyle::secondary(28.0)
-                    };
-                    if pill_button(ui, key_lbl, Some(half_w), key_style).clicked() {
+                    if m3_tonal_button(
+                        ui,
+                        Some(M3Icon::Key),
+                        key_lbl,
+                        Some(half_w),
+                        30.0,
+                        pal.secondary_container,
+                        pal.on_secondary_container,
+                        pal.primary,
+                        anim,
+                    )
+                    .clicked()
+                    {
                         state.fetch_wg_key_from_settings();
                     }
 
                     let import_lbl = if state.settings_conf_importing {
                         "Đang mở file..."
                     } else {
-                        "📂 Nhập file .conf"
+                        "Nhập file .conf"
                     };
-                    let import_style = PillStyle {
-                        font_size: 11.0,
-                        pad_x: 6.0,
-                        ..PillStyle::secondary(28.0)
-                    };
-                    if pill_button(ui, import_lbl, Some(half_w), import_style).clicked() {
+                    if m3_tonal_button(
+                        ui,
+                        Some(M3Icon::Folder),
+                        import_lbl,
+                        Some(half_w),
+                        30.0,
+                        pal.surface_container_highest,
+                        pal.on_surface,
+                        pal.on_surface,
+                        anim,
+                    )
+                    .clicked()
+                    {
                         state.pick_and_import_conf();
                     }
                 });
 
                 ui.add_space(8.0);
-                ui.label(
-                    RichText::new("WIREGUARD PRIVATE KEY")
-                        .size(9.5)
-                        .strong()
-                        .color(C_TEXT_MUTED),
+                ui.label(crate::ui::semibold_text(
+                    ui.ctx(),
+                    "WIREGUARD PRIVATE KEY",
+                    10.2,
+                    pal.on_surface_variant,
+                ));
+                ui.add_space(3.0);
+                m3_surface_card(
+                    ui,
+                    pal.surface_container_low,
+                    12,
+                    Margin::symmetric(10, 6),
+                    |ui| {
+                        let priv_w = ui.available_width().max(80.0);
+                        ui.add_sized(
+                            Vec2::new(priv_w, 20.0),
+                            TextEdit::singleline(&mut state.settings_draft.private_key)
+                                .frame(egui::Frame::NONE)
+                                .font(TextStyle::Monospace)
+                                .desired_width(priv_w)
+                                .hint_text("Base64 PrivateKey")
+                                .text_color(pal.on_surface),
+                        );
+                    },
                 );
-                ui.add_space(2.0);
-                rounded_card(ui, C_BG, C_BORDER, 8, Margin::symmetric(8, 5), |ui| {
-                    let priv_w = ui.available_width().max(80.0);
-                    ui.add_sized(
-                        Vec2::new(priv_w, 20.0),
-                        TextEdit::singleline(&mut state.settings_draft.private_key)
-                            .frame(egui::Frame::NONE)
-                            .font(TextStyle::Monospace)
-                            .desired_width(priv_w)
-                            .hint_text("Base64 PrivateKey")
-                            .text_color(C_TEXT),
-                    );
-                });
 
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
@@ -909,104 +1109,103 @@ fn render_settings_dialog(ctx: &egui::Context, ui: &mut Ui, state: &mut AppState
                     let col_w = ((ui.available_width() - 8.0) * 0.5).max(100.0);
                     ui.vertical(|ui| {
                         ui.set_width(col_w);
-                        ui.label(
-                            RichText::new("DNS SERVER")
-                                .size(9.5)
-                                .strong()
-                                .color(C_TEXT_MUTED),
+                        ui.label(crate::ui::semibold_text(
+                            ui.ctx(),
+                            "DNS SERVER",
+                            10.2,
+                            pal.on_surface_variant,
+                        ));
+                        ui.add_space(3.0);
+                        m3_surface_card(
+                            ui,
+                            pal.surface_container_low,
+                            12,
+                            Margin::symmetric(10, 6),
+                            |ui| {
+                                let dns_w = (col_w - 20.0).max(60.0);
+                                ui.add_sized(
+                                    Vec2::new(dns_w, 20.0),
+                                    TextEdit::singleline(&mut state.settings_draft.dns)
+                                        .frame(egui::Frame::NONE)
+                                        .desired_width(dns_w)
+                                        .text_color(pal.on_surface),
+                                );
+                            },
                         );
-                        ui.add_space(2.0);
-                        rounded_card(ui, C_BG, C_BORDER, 8, Margin::symmetric(8, 5), |ui| {
-                            let dns_w = (col_w - 18.0).max(60.0);
-                            ui.add_sized(
-                                Vec2::new(dns_w, 20.0),
-                                TextEdit::singleline(&mut state.settings_draft.dns)
-                                    .frame(egui::Frame::NONE)
-                                    .desired_width(dns_w)
-                                    .text_color(C_TEXT),
-                            );
-                        });
                     });
                     ui.vertical(|ui| {
                         ui.set_width(col_w);
-                        ui.label(
-                            RichText::new("PORT WIREGUARD")
-                                .size(9.5)
-                                .strong()
-                                .color(C_TEXT_MUTED),
+                        ui.label(crate::ui::semibold_text(
+                            ui.ctx(),
+                            "PORT WIREGUARD",
+                            10.2,
+                            pal.on_surface_variant,
+                        ));
+                        ui.add_space(3.0);
+                        m3_surface_card(
+                            ui,
+                            pal.surface_container_low,
+                            12,
+                            Margin::symmetric(10, 6),
+                            |ui| {
+                                let port_w = (col_w - 20.0).max(60.0);
+                                ui.add_sized(
+                                    Vec2::new(port_w, 20.0),
+                                    TextEdit::singleline(&mut state.settings_draft.port)
+                                        .frame(egui::Frame::NONE)
+                                        .desired_width(port_w)
+                                        .text_color(pal.on_surface),
+                                );
+                            },
                         );
-                        ui.add_space(2.0);
-                        rounded_card(ui, C_BG, C_BORDER, 8, Margin::symmetric(8, 5), |ui| {
-                            let port_w = (col_w - 18.0).max(60.0);
-                            ui.add_sized(
-                                Vec2::new(port_w, 20.0),
-                                TextEdit::singleline(&mut state.settings_draft.port)
-                                    .frame(egui::Frame::NONE)
-                                    .desired_width(port_w)
-                                    .text_color(C_TEXT),
-                            );
-                        });
                     });
                 });
 
                 ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    let lbl = ui
-                        .label(
-                            RichText::new("Cho phép truy cập mạng LAN nội bộ")
-                                .size(11.5)
-                                .color(C_TEXT),
-                        )
-                        .interact(Sense::click())
-                        .on_hover_cursor(CursorIcon::PointingHand);
-                    let mut toggled = lbl.clicked();
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ios_toggle_switch(
-                            ui,
-                            "settings_allow_lan_toggle",
-                            state.settings_draft.allow_lan_access,
-                            false,
-                            anim,
-                            Vec2::new(40.0, 22.0),
-                        )
-                        .clicked()
-                        {
-                            toggled = true;
-                        }
-                    });
-                    if toggled {
-                        state.settings_draft.allow_lan_access =
-                            !state.settings_draft.allow_lan_access;
-                    }
-                });
+                if m3_toggle_list_row(
+                    ui,
+                    "settings_allow_lan_toggle",
+                    "Cho phép truy cập mạng LAN nội bộ",
+                    state.settings_draft.allow_lan_access,
+                    anim,
+                ) {
+                    state.settings_draft.allow_lan_access =
+                        !state.settings_draft.allow_lan_access;
+                }
                 ui.label(
                     RichText::new(
                         "Bỏ qua VPN cho 192.168.0.0/16, 172.16.0.0/12, 10.0.0.0/8, 169.254.0.0/16 (giữ DNS VPN).",
                     )
-                    .size(9.5)
-                    .color(C_TEXT_DIM),
+                    .size(10.2)
+                    .color(pal.on_surface_variant),
                 );
 
                 ui.add_space(6.0);
-                ui.label(
-                    RichText::new("IP / CIDR KHÔNG QUA VPN (BỔ SUNG)")
-                        .size(9.5)
-                        .strong()
-                        .color(C_TEXT_MUTED),
+                ui.label(crate::ui::semibold_text(
+                    ui.ctx(),
+                    "IP / CIDR KHÔNG QUA VPN (BỔ SUNG)",
+                    10.2,
+                    pal.on_surface_variant,
+                ));
+                ui.add_space(3.0);
+                m3_surface_card(
+                    ui,
+                    pal.surface_container_low,
+                    12,
+                    Margin::symmetric(10, 6),
+                    |ui| {
+                        let excl_w = ui.available_width().max(80.0);
+                        ui.add_sized(
+                            Vec2::new(excl_w, 20.0),
+                            TextEdit::singleline(&mut state.settings_draft.excluded_ips)
+                                .frame(egui::Frame::NONE)
+                                .font(TextStyle::Monospace)
+                                .desired_width(excl_w)
+                                .hint_text("Vd: 192.168.1.0/24, 100.64.0.0/10")
+                                .text_color(pal.on_surface),
+                        );
+                    },
                 );
-                ui.add_space(2.0);
-                rounded_card(ui, C_BG, C_BORDER, 8, Margin::symmetric(8, 5), |ui| {
-                    let excl_w = ui.available_width().max(80.0);
-                    ui.add_sized(
-                        Vec2::new(excl_w, 20.0),
-                        TextEdit::singleline(&mut state.settings_draft.excluded_ips)
-                            .frame(egui::Frame::NONE)
-                            .font(TextStyle::Monospace)
-                            .desired_width(excl_w)
-                            .hint_text("Vd: 192.168.1.0/24, 100.64.0.0/10")
-                            .text_color(C_TEXT),
-                    );
-                });
             });
         });
 
@@ -1017,10 +1216,34 @@ fn render_settings_dialog(ctx: &egui::Context, ui: &mut Ui, state: &mut AppState
         let total_w = ui.available_width();
         let left_w = ((total_w - gap) * 0.36).round().max(100.0);
         let right_w = (total_w - gap - left_w).max(140.0);
-        if pill_button(ui, "Đóng", Some(left_w), PillStyle::secondary(32.0)).clicked() {
+        if m3_tonal_button(
+            ui,
+            None,
+            "Đóng",
+            Some(left_w),
+            36.0,
+            pal.surface_container_highest,
+            pal.on_surface,
+            pal.on_surface,
+            anim,
+        )
+        .clicked()
+        {
             state.close_dialog();
         }
-        if pill_button(ui, "💾 Lưu & Áp dụng", Some(right_w), PillStyle::accent(32.0)).clicked() {
+        if m3_tonal_button(
+            ui,
+            Some(M3Icon::Save),
+            "Lưu & Áp dụng",
+            Some(right_w),
+            36.0,
+            pal.primary,
+            pal.on_primary,
+            pal.on_primary,
+            anim,
+        )
+        .clicked()
+        {
             state.save_settings_dialog();
         }
     });
@@ -1034,15 +1257,20 @@ fn append_wrapped_label(ui: &mut Ui, job: egui::text::LayoutJob, max_w: f32) {
     });
 }
 
-fn render_changelog_items(ui: &mut Ui, entries: &[String], content_w: f32) {
-    let max_w = content_w.clamp(120.0, 308.0);
+fn render_changelog_items(
+    ui: &mut Ui,
+    entries: &[String],
+    content_w: f32,
+    pal: &M3Palette,
+) {
+    let max_w = content_w.clamp(120.0, 304.0);
     ui.set_max_width(max_w);
 
     if entries.is_empty() {
         ui.label(
             RichText::new("Không có thông tin thay đổi.")
                 .size(11.0)
-                .color(C_TEXT_DIM),
+                .color(pal.on_surface_variant),
         );
         return;
     }
@@ -1062,7 +1290,7 @@ fn render_changelog_items(ui: &mut Ui, entries: &[String], content_w: f32) {
             hdr_job.append(
                 trimmed,
                 0.0,
-                egui::TextFormat::simple(egui::FontId::proportional(11.0), C_ACCENT),
+                egui::TextFormat::simple(egui::FontId::proportional(11.0), pal.primary),
             );
             hdr_job.wrap.max_width = max_w;
             append_wrapped_label(ui, hdr_job, max_w);
@@ -1084,7 +1312,7 @@ fn render_changelog_items(ui: &mut Ui, entries: &[String], content_w: f32) {
         ui.horizontal_top(|ui| {
             ui.set_max_width(max_w);
             ui.add_space(2.0);
-            ui.label(RichText::new("•").size(11.0).strong().color(C_ACCENT));
+            ui.label(RichText::new("•").size(11.0).strong().color(pal.primary));
             ui.add_space(4.0);
 
             let text_w = (max_w - 22.0).max(80.0);
@@ -1094,25 +1322,28 @@ fn render_changelog_items(ui: &mut Ui, entries: &[String], content_w: f32) {
                     job.append(
                         &format!("{prefix}:"),
                         0.0,
-                        egui::TextFormat::simple(egui::FontId::proportional(11.0), C_TEXT),
+                        egui::TextFormat::simple(egui::FontId::proportional(11.0), pal.on_surface),
                     );
                     job.append(
                         &format!(" {desc}"),
                         0.0,
-                        egui::TextFormat::simple(egui::FontId::proportional(11.0), C_TEXT_DIM),
+                        egui::TextFormat::simple(
+                            egui::FontId::proportional(11.0),
+                            pal.on_surface_variant,
+                        ),
                     );
                 } else {
                     job.append(
                         bullet_text,
                         0.0,
-                        egui::TextFormat::simple(egui::FontId::proportional(11.0), C_TEXT),
+                        egui::TextFormat::simple(egui::FontId::proportional(11.0), pal.on_surface),
                     );
                 }
             } else {
                 job.append(
                     bullet_text,
                     0.0,
-                    egui::TextFormat::simple(egui::FontId::proportional(11.0), C_TEXT),
+                    egui::TextFormat::simple(egui::FontId::proportional(11.0), pal.on_surface),
                 );
             }
             job.wrap.max_width = text_w;
@@ -1126,20 +1357,35 @@ fn render_changelog_items(ui: &mut Ui, entries: &[String], content_w: f32) {
         ui.label(
             RichText::new("Không có thông tin thay đổi.")
                 .size(11.0)
-                .color(C_TEXT_DIM),
+                .color(pal.on_surface_variant),
         );
     }
 }
 
-fn render_update_dialog(ctx: &egui::Context, ui: &mut Ui, state: &mut AppState) {
+fn render_update_dialog(
+    ctx: &egui::Context,
+    ui: &mut Ui,
+    state: &mut AppState,
+    pal: &M3Palette,
+) {
+    let anim_on = state.client_config.animations_enabled;
     ui.horizontal(|ui| {
-        ui.label(RichText::new("🚀").size(18.0).color(C_ACCENT));
-        ui.label(
-            RichText::new("Có Bản Cập Nhật Mới!")
-                .size(15.0)
-                .strong()
-                .color(C_TEXT),
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let (ic_rect, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
+        paint_m3_icon(
+            ui.painter(),
+            ic_rect.center(),
+            17.0,
+            M3Icon::Download,
+            pal.primary,
+            0.0,
         );
+        ui.label(crate::ui::semibold_text(
+            ui.ctx(),
+            "Có bản cập nhật mới",
+            15.5,
+            pal.on_surface,
+        ));
     });
     ui.add_space(6.0);
 
@@ -1147,41 +1393,73 @@ fn render_update_dialog(ctx: &egui::Context, ui: &mut Ui, state: &mut AppState) 
         ui.label(
             RichText::new("Không có thông tin bản cập nhật.")
                 .size(12.0)
-                .color(C_TEXT_MUTED),
+                .color(pal.on_surface_variant),
         );
-        ui.add_space(10.0);
-        if pill_button(ui, "Đóng", Some(100.0), PillStyle::secondary(32.0)).clicked() {
+        ui.add_space(12.0);
+        if m3_tonal_button(
+            ui,
+            None,
+            "Đóng",
+            Some(100.0),
+            36.0,
+            pal.surface_container_highest,
+            pal.on_surface,
+            pal.on_surface,
+            anim_on,
+        )
+        .clicked()
+        {
             state.close_dialog();
         }
         return;
     };
 
-    ui.label(
-        RichText::new(format!(
-            "Phiên bản hiện tại: v{APP_VERSION}  ➔  Mới nhất: v{}",
-            info.version
-        ))
-        .size(11.5)
-        .strong()
-        .color(C_ACCENT),
+    m3_surface_card(
+        ui,
+        pal.primary_container,
+        10,
+        Margin::symmetric(10, 5),
+        |ui| {
+            ui.label(
+                RichText::new(format!("v{APP_VERSION}  ->  v{}", info.version))
+                    .size(11.5)
+                    .strong()
+                    .color(pal.on_primary_container),
+            );
+        },
     );
+    ui.add_space(4.0);
     if !info.title.trim().is_empty() {
-        ui.label(RichText::new(&info.title).size(12.0).strong().color(C_TEXT));
+        ui.label(
+            RichText::new(&info.title)
+                .size(12.0)
+                .strong()
+                .color(pal.on_surface),
+        );
     }
     if !info.release_date.trim().is_empty() {
         ui.label(
             RichText::new(format!("Ngày phát hành: {}", info.release_date))
                 .size(10.5)
-                .color(C_TEXT_MUTED),
+                .color(pal.on_surface_variant),
         );
     }
     if info.mandatory {
-        ui.add_space(4.0);
-        ui.label(
-            RichText::new("⚠️ Bản cập nhật bắt buộc — Vui lòng cập nhật để tiếp tục sử dụng.")
-                .size(10.5)
-                .strong()
-                .color(C_WARNING),
+        ui.add_space(6.0);
+        m3_surface_card(
+            ui,
+            pal.warning_container,
+            12,
+            Margin::symmetric(10, 6),
+            |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(
+                    RichText::new("Bản cập nhật bắt buộc — Vui lòng cập nhật để tiếp tục sử dụng.")
+                        .size(10.5)
+                        .strong()
+                        .color(pal.on_warning_container),
+                );
+            },
         );
     }
 
@@ -1190,18 +1468,18 @@ fn render_update_dialog(ctx: &egui::Context, ui: &mut Ui, state: &mut AppState) 
         RichText::new("NHỮNG ĐIỂM MỚI (CHANGELOG)")
             .size(10.0)
             .strong()
-            .color(C_TEXT_DIM),
+            .color(pal.on_surface_variant),
     );
-    ui.add_space(3.0);
-    rounded_card(ui, C_BG, C_BORDER, 8, Margin::same(8), |ui| {
-        let card_inner_w = ui.available_width().min(308.0);
+    ui.add_space(4.0);
+    m3_surface_card(ui, pal.surface_container, 16, Margin::same(10), |ui| {
+        let card_inner_w = ui.available_width().min(304.0);
         ui.set_width(card_inner_w);
         ScrollArea::vertical()
             .id_salt("update_changelog_scroll")
-            .max_height(155.0)
+            .max_height(150.0)
             .auto_shrink([false, true])
             .show(ui, |ui| {
-                render_changelog_items(ui, &info.changelog, card_inner_w - 8.0);
+                render_changelog_items(ui, &info.changelog, card_inner_w - 8.0, pal);
             });
     });
 
@@ -1215,7 +1493,7 @@ fn render_update_dialog(ctx: &egui::Context, ui: &mut Ui, state: &mut AppState) 
             } else {
                 format!("Sẵn sàng tải về ({size_txt})")
             };
-            (txt, C_TEXT_MUTED, 0.0_f32)
+            (txt, pal.on_surface_variant, 0.0_f32)
         }
         UpdateDialogPhase::Downloading {
             downloaded_bytes,
@@ -1231,36 +1509,36 @@ fn render_update_dialog(ctx: &egui::Context, ui: &mut Ui, state: &mut AppState) 
             } else {
                 format!("Đang tải: {d_mb:.1} MB")
             };
-            (txt, C_ACCENT, (*percent / 100.0).clamp(0.0, 1.0))
+            (txt, pal.primary, (*percent / 100.0).clamp(0.0, 1.0))
         }
         UpdateDialogPhase::Verifying => {
             ctx.request_repaint_after(Duration::from_millis(80));
             (
                 "Đang xác thực tính toàn vẹn (SHA-256)...".to_owned(),
-                C_ACCENT,
+                pal.primary,
                 1.0,
             )
         }
         UpdateDialogPhase::LaunchingInstaller => {
             ctx.request_repaint_after(Duration::from_millis(80));
             (
-                "✓ Tải & xác thực hoàn tất! Đang khởi chạy trình cài đặt...".to_owned(),
-                C_SUCCESS,
+                "Tải & xác thực hoàn tất! Đang khởi chạy trình cài đặt...".to_owned(),
+                pal.success,
                 1.0,
             )
         }
         UpdateDialogPhase::BrowserOpened(url) => (
-            format!("🌐 Đã mở trang phát hành trên trình duyệt (chưa có mã SHA-256):\n{url}"),
-            C_ACCENT,
+            format!("Đã mở trang phát hành trên trình duyệt (chưa có SHA-256):\n{url}"),
+            pal.primary,
             0.0,
         ),
-        UpdateDialogPhase::Cancelled => ("Đã hủy quá trình tải.".to_owned(), C_WARNING, 0.0),
-        UpdateDialogPhase::Failed(err) => (format!("❌ {err}"), C_DANGER, 0.0),
+        UpdateDialogPhase::Cancelled => ("Đã hủy quá trình tải.".to_owned(), pal.warning, 0.0),
+        UpdateDialogPhase::Failed(err) => (format!("Lỗi: {err}"), pal.error, 0.0),
     };
 
     ui.label(RichText::new(status_text).size(11.0).color(status_color));
     ui.add_space(4.0);
-    render_progress_bar(ui, progress_frac);
+    render_progress_bar(ui, progress_frac, pal);
     ui.add_space(10.0);
 
     match state.update_phase.clone() {
@@ -1268,20 +1546,30 @@ fn render_update_dialog(ctx: &egui::Context, ui: &mut Ui, state: &mut AppState) 
             confirm_cancel: true,
             ..
         } => {
-            rounded_card(ui, C_SURFACE, C_WARNING, 8, Margin::same(8), |ui| {
+            m3_surface_card(ui, pal.warning_container, 16, Margin::same(10), |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(
                     RichText::new("Bạn có chắc muốn hủy quá trình tải bản cập nhật?")
                         .size(11.0)
-                        .color(C_WARNING),
+                        .color(pal.on_warning_container),
                 );
-                ui.add_space(6.0);
+                ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     let gap = 6.0;
                     ui.spacing_mut().item_spacing.x = gap;
                     let half_w = ((ui.available_width() - gap) * 0.5).max(100.0);
-                    if pill_button(ui, "Tiếp tục tải", Some(half_w), PillStyle::secondary(28.0))
-                        .clicked()
+                    if m3_tonal_button(
+                        ui,
+                        None,
+                        "Tiếp tục tải",
+                        Some(half_w),
+                        30.0,
+                        pal.surface_container_highest,
+                        pal.on_surface,
+                        pal.on_surface,
+                        anim_on,
+                    )
+                    .clicked()
                     {
                         if let UpdateDialogPhase::Downloading { confirm_cancel, .. } =
                             &mut state.update_phase
@@ -1289,17 +1577,19 @@ fn render_update_dialog(ctx: &egui::Context, ui: &mut Ui, state: &mut AppState) 
                             *confirm_cancel = false;
                         }
                     }
-                    let danger_style = PillStyle {
-                        bg: C_DANGER,
-                        fg: Color32::BLACK,
-                        border: C_DANGER,
-                        hover_bg: Color32::from_rgb(0xf4, 0xb8, 0xb8),
-                        hover_fg: Color32::BLACK,
-                        hover_border: C_DANGER,
-                        font_size: 11.5,
-                        ..PillStyle::accent(28.0)
-                    };
-                    if pill_button(ui, "Xác nhận hủy", Some(half_w), danger_style).clicked() {
+                    if m3_tonal_button(
+                        ui,
+                        None,
+                        "Xác nhận hủy",
+                        Some(half_w),
+                        30.0,
+                        pal.error_container,
+                        pal.on_error_container,
+                        pal.error,
+                        anim_on,
+                    )
+                    .clicked()
+                    {
                         state.cancel_update_download();
                     }
                 });
@@ -1315,41 +1605,30 @@ fn render_update_dialog(ctx: &egui::Context, ui: &mut Ui, state: &mut AppState) 
                 let total_w = ui.available_width();
                 let left_w = ((total_w - gap) * 0.34).round().max(96.0);
                 let right_w = (total_w - gap - left_w).max(160.0);
-                if pill_button(ui, "Hủy tải", Some(left_w), PillStyle::secondary(32.0)).clicked() {
+                if m3_tonal_button(
+                    ui,
+                    None,
+                    "Hủy tải",
+                    Some(left_w),
+                    36.0,
+                    pal.surface_container_highest,
+                    pal.on_surface,
+                    pal.on_surface,
+                    anim_on,
+                )
+                .clicked()
+                {
                     if let UpdateDialogPhase::Downloading { confirm_cancel, .. } =
                         &mut state.update_phase
                     {
                         *confirm_cancel = true;
                     }
                 }
-                let disabled_style = PillStyle {
-                    bg: C_CARD_HIGH,
-                    fg: C_TEXT_DIM,
-                    border: C_BORDER,
-                    hover_bg: C_CARD_HIGH,
-                    hover_fg: C_TEXT_DIM,
-                    hover_border: C_BORDER,
-                    ..PillStyle::accent(32.0)
-                };
-                let _ = pill_button(ui, "Đang tải...", Some(right_w), disabled_style);
+                let _ = m3_disabled_button(ui, "Đang tải...", Some(right_w), 36.0);
             });
         }
         UpdateDialogPhase::Verifying | UpdateDialogPhase::LaunchingInstaller => {
-            let disabled_style = PillStyle {
-                bg: C_CARD_HIGH,
-                fg: C_TEXT_DIM,
-                border: C_BORDER,
-                hover_bg: C_CARD_HIGH,
-                hover_fg: C_TEXT_DIM,
-                hover_border: C_BORDER,
-                ..PillStyle::accent(32.0)
-            };
-            let _ = pill_button(
-                ui,
-                "Đang xử lý...",
-                Some(ui.available_width()),
-                disabled_style,
-            );
+            let _ = m3_disabled_button(ui, "Đang xử lý...", Some(ui.available_width()), 36.0);
         }
         UpdateDialogPhase::Idle
         | UpdateDialogPhase::BrowserOpened(_)
@@ -1366,15 +1645,31 @@ fn render_update_dialog(ctx: &egui::Context, ui: &mut Ui, state: &mut AppState) 
                     (total_w - gap - left_w).max(180.0)
                 };
                 if !info.mandatory
-                    && pill_button(ui, "Để sau", Some(left_w), PillStyle::secondary(32.0)).clicked()
+                    && m3_tonal_button(
+                        ui,
+                        None,
+                        "Để sau",
+                        Some(left_w),
+                        36.0,
+                        pal.surface_container_highest,
+                        pal.on_surface,
+                        pal.on_surface,
+                        anim_on,
+                    )
+                    .clicked()
                 {
                     state.close_dialog();
                 }
-                if pill_button(
+                if m3_tonal_button(
                     ui,
-                    "⚡ Cập nhật & Khởi động lại",
+                    Some(M3Icon::Download),
+                    "Cập nhật & Khởi động lại",
                     Some(action_w),
-                    PillStyle::accent(32.0),
+                    36.0,
+                    pal.primary,
+                    pal.on_primary,
+                    pal.on_primary,
+                    anim_on,
                 )
                 .clicked()
                 {
@@ -1385,26 +1680,50 @@ fn render_update_dialog(ctx: &egui::Context, ui: &mut Ui, state: &mut AppState) 
     }
 }
 
-fn render_service_repair_dialog(ctx: &egui::Context, ui: &mut Ui, state: &mut AppState) {
+fn render_service_repair_dialog(
+    ctx: &egui::Context,
+    ui: &mut Ui,
+    state: &mut AppState,
+    pal: &M3Palette,
+) {
+    let anim_on = state.client_config.animations_enabled;
     let is_healthy = state.service_health == ServiceHealthStatus::Healthy
         || state.service_repair_phase == ServiceRepairPhase::Succeeded;
-    let title_color = if is_healthy { C_SUCCESS } else { C_WARNING };
+    let (hdr_icon, title_color) = if is_healthy {
+        (M3Icon::Check, pal.success)
+    } else {
+        (M3Icon::Wrench, pal.warning)
+    };
 
-    ui.label(
-        RichText::new("🔧 Sửa Dịch Vụ FreetonVPNService")
-            .size(14.5)
-            .strong()
-            .color(title_color),
-    );
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let (ic_rect, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
+        paint_m3_icon(ui.painter(), ic_rect.center(), 16.0, hdr_icon, title_color, 0.0);
+        ui.label(crate::ui::semibold_text(
+            ui.ctx(),
+            "Sửa dịch vụ FreetonVPNService",
+            15.0,
+            title_color,
+        ));
+    });
     ui.add_space(8.0);
 
     if is_healthy {
-        ui.label(
-            RichText::new(
-                "✓ Dịch vụ nền FreetonVPNService đã sẵn sàng hoạt động.\n\nBạn có thể bật/tắt kết nối WireGuard mà không cần hộp thoại UAC.",
-            )
-            .size(12.0)
-            .color(C_TEXT),
+        m3_surface_card(
+            ui,
+            pal.primary_container,
+            16,
+            Margin::same(12),
+            |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(
+                    RichText::new(
+                        "Dịch vụ nền FreetonVPNService đã sẵn sàng hoạt động.\n\nBạn có thể bật/tắt kết nối WireGuard mà không cần hộp thoại UAC.",
+                    )
+                    .size(11.5)
+                    .color(pal.on_primary_container),
+                );
+            },
         );
     } else {
         ui.label(
@@ -1412,7 +1731,7 @@ fn render_service_repair_dialog(ctx: &egui::Context, ui: &mut Ui, state: &mut Ap
                 "Freeton VPN sử dụng dịch vụ hệ thống FreetonVPNService để quản lý WireGuard an toàn mà không hỏi quyền quản trị mỗi lần kết nối.\n\nDịch vụ hiện chưa chạy hoặc chưa được cài đặt. Bấm nút bên dưới để cấp quyền UAC một lần và tự động cài đặt/khởi động lại dịch vụ.",
             )
             .size(11.5)
-            .color(C_TEXT_MUTED),
+            .color(pal.on_surface_variant),
         );
     }
 
@@ -1421,26 +1740,32 @@ fn render_service_repair_dialog(ctx: &egui::Context, ui: &mut Ui, state: &mut Ap
         ServiceRepairPhase::LaunchingAndWaiting => {
             ctx.request_repaint_after(Duration::from_millis(200));
             ui.add_space(8.0);
-            rounded_card(ui, C_SURFACE, C_ACCENT, 8, Margin::same(8), |ui| {
-                ui.set_width(ui.available_width());
-                ui.label(
-                    RichText::new(
-                        "⏳ Đang khởi chạy FreetonVPNService.exe --install và chờ dịch vụ phản hồi...",
-                    )
-                    .size(11.0)
-                    .color(C_ACCENT),
-                );
-            });
+            m3_surface_card(
+                ui,
+                pal.primary_container,
+                14,
+                Margin::same(10),
+                |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(
+                        RichText::new(
+                            "Đang khởi chạy FreetonVPNService.exe --install và chờ dịch vụ phản hồi...",
+                        )
+                        .size(11.0)
+                        .color(pal.on_primary_container),
+                    );
+                },
+            );
         }
         ServiceRepairPhase::Succeeded => {}
         ServiceRepairPhase::Failed(err) => {
             ui.add_space(8.0);
-            rounded_card(ui, C_SURFACE, C_DANGER, 8, Margin::same(8), |ui| {
+            m3_surface_card(ui, pal.error_container, 14, Margin::same(10), |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(
-                    RichText::new(format!("❌ {err}"))
+                    RichText::new(format!("Lỗi: {err}"))
                         .size(11.0)
-                        .color(C_DANGER),
+                        .color(pal.on_error_container),
                 );
             });
         }
@@ -1458,73 +1783,115 @@ fn render_service_repair_dialog(ctx: &egui::Context, ui: &mut Ui, state: &mut Ap
             .unwrap_or("");
         if !diag.is_empty() {
             ui.add_space(8.0);
-            rounded_card(ui, C_BG, C_BORDER, 8, Margin::same(8), |ui| {
+            m3_surface_card(ui, pal.surface_container, 14, Margin::same(10), |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(
                     RichText::new(format!("[DEBUG]\n{diag}"))
                         .size(10.0)
                         .monospace()
-                        .color(C_TEXT_MUTED),
+                        .color(pal.on_surface_variant),
                 );
             });
         }
     }
 
-    ui.add_space(12.0);
+    ui.add_space(14.0);
     let busy = state.service_repair_phase == ServiceRepairPhase::LaunchingAndWaiting;
     ui.horizontal(|ui| {
         let total_w = ui.available_width();
         if busy {
-            let disabled_style = PillStyle {
-                bg: C_CARD_HIGH,
-                fg: C_TEXT_DIM,
-                border: C_BORDER,
-                hover_bg: C_CARD_HIGH,
-                hover_fg: C_TEXT_DIM,
-                hover_border: C_BORDER,
-                ..PillStyle::accent(32.0)
-            };
-            let _ = pill_button(ui, "Đang sửa dịch vụ...", Some(total_w), disabled_style);
+            let _ = m3_disabled_button(ui, "Đang sửa dịch vụ...", Some(total_w), 36.0);
         } else if is_healthy {
             let gap = 8.0;
             ui.spacing_mut().item_spacing.x = gap;
             let half_w = ((total_w - gap) * 0.5).max(100.0);
-            if pill_button(ui, "Đóng", Some(half_w), PillStyle::secondary(32.0)).clicked() {
+            if m3_tonal_button(
+                ui,
+                None,
+                "Đóng",
+                Some(half_w),
+                36.0,
+                pal.surface_container_highest,
+                pal.on_surface,
+                pal.on_surface,
+                anim_on,
+            )
+            .clicked()
+            {
                 state.close_dialog();
             }
-            if pill_button(ui, "Xong", Some(half_w), PillStyle::accent(32.0)).clicked() {
+            if m3_tonal_button(
+                ui,
+                Some(M3Icon::Check),
+                "Xong",
+                Some(half_w),
+                36.0,
+                pal.primary,
+                pal.on_primary,
+                pal.on_primary,
+                anim_on,
+            )
+            .clicked()
+            {
                 state.close_dialog();
             }
         } else {
             let gap = 6.0;
             ui.spacing_mut().item_spacing.x = gap;
-            let close_w = 74.0;
+            let close_w = 70.0;
             let recheck_w = ((total_w - close_w - gap * 2.0) * 0.375).round().max(84.0);
             let repair_w = (total_w - close_w - recheck_w - gap * 2.0).max(136.0);
-            if pill_button(ui, "Đóng", Some(close_w), PillStyle::secondary(32.0)).clicked() {
+            if m3_tonal_button(
+                ui,
+                None,
+                "Đóng",
+                Some(close_w),
+                36.0,
+                pal.surface_container_highest,
+                pal.on_surface,
+                pal.on_surface,
+                anim_on,
+            )
+            .clicked()
+            {
                 state.close_dialog();
             }
-            let recheck_style = PillStyle {
-                font_size: 11.0,
-                pad_x: 6.0,
-                ..PillStyle::secondary(32.0)
-            };
-            if pill_button(ui, "↻ Kiểm tra", Some(recheck_w), recheck_style).clicked() {
+            if m3_tonal_button(
+                ui,
+                Some(M3Icon::Refresh),
+                "Kiểm tra",
+                Some(recheck_w),
+                36.0,
+                pal.secondary_container,
+                pal.on_secondary_container,
+                pal.primary,
+                anim_on,
+            )
+            .clicked()
+            {
                 state.request_status_refresh();
             }
-            let repair_style = PillStyle {
-                font_size: 11.0,
-                pad_x: 6.0,
-                ..PillStyle::accent(32.0)
-            };
-            if pill_button(ui, "🔧 Sửa dịch vụ (UAC)", Some(repair_w), repair_style).clicked() {
+            if m3_tonal_button(
+                ui,
+                Some(M3Icon::Wrench),
+                "Sửa dịch vụ (UAC)",
+                Some(repair_w),
+                36.0,
+                pal.primary,
+                pal.on_primary,
+                pal.on_primary,
+                anim_on,
+            )
+            .clicked()
+            {
                 state.start_service_repair();
             }
         }
     });
 }
 
-fn render_error_detail_dialog(ui: &mut Ui, state: &mut AppState) {
+fn render_error_detail_dialog(ui: &mut Ui, state: &mut AppState, pal: &M3Palette) {
+    let anim_on = state.client_config.animations_enabled;
     let (title, friendly, detail) = if let Some(err) = &state.error_modal {
         (
             err.title.clone(),
@@ -1540,30 +1907,42 @@ fn render_error_detail_dialog(ui: &mut Ui, state: &mut AppState) {
     };
 
     let display_title = if state.client_config.debug_mode {
-        format!("{title} [Debug Mode ✦]")
+        format!("{title} [Debug Mode]")
     } else {
         title
     };
 
-    ui.label(
-        RichText::new(display_title)
-            .size(14.5)
-            .strong()
-            .color(C_DANGER),
-    );
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let (ic_rect, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
+        paint_m3_icon(
+            ui.painter(),
+            ic_rect.center(),
+            16.0,
+            M3Icon::Warning,
+            pal.error,
+            0.0,
+        );
+        ui.label(crate::ui::semibold_text(
+            ui.ctx(),
+            display_title,
+            15.0,
+            pal.error,
+        ));
+    });
     ui.add_space(8.0);
-    ui.label(RichText::new(&friendly).size(12.0).color(C_TEXT));
+    ui.label(RichText::new(&friendly).size(12.0).color(pal.on_surface));
 
     if state.client_config.debug_mode && !detail.is_empty() && detail != friendly {
-        ui.add_space(8.0);
+        ui.add_space(10.0);
         ui.label(
-            RichText::new("── [DEBUG: CHI TIẾT KỸ THUẬT] ──")
+            RichText::new("CHI TIẾT KỸ THUẬT (DEBUG)")
                 .size(10.0)
                 .strong()
-                .color(C_WARNING),
+                .color(pal.warning),
         );
         ui.add_space(4.0);
-        rounded_card(ui, C_BG, C_BORDER, 8, Margin::same(8), |ui| {
+        m3_surface_card(ui, pal.surface_container, 14, Margin::same(10), |ui| {
             ui.set_width(ui.available_width());
             ScrollArea::vertical()
                 .id_salt("error_detail_scroll")
@@ -1574,13 +1953,13 @@ fn render_error_detail_dialog(ui: &mut Ui, state: &mut AppState) {
                         RichText::new(&detail)
                             .size(10.5)
                             .monospace()
-                            .color(C_TEXT_MUTED),
+                            .color(pal.on_surface_variant),
                     );
                 });
         });
     }
 
-    ui.add_space(12.0);
+    ui.add_space(14.0);
     ui.horizontal(|ui| {
         let gap = 8.0;
         ui.spacing_mut().item_spacing.x = gap;
@@ -1589,8 +1968,18 @@ fn render_error_detail_dialog(ui: &mut Ui, state: &mut AppState) {
         if show_copy {
             let copy_w = ((total_w - gap) * 0.44).round().max(118.0);
             let close_w = (total_w - gap - copy_w).max(100.0);
-            if pill_button(ui, "📋 Sao chép lỗi", Some(copy_w), PillStyle::secondary(32.0))
-                .clicked()
+            if m3_tonal_button(
+                ui,
+                Some(M3Icon::Copy),
+                "Sao chép lỗi",
+                Some(copy_w),
+                36.0,
+                pal.secondary_container,
+                pal.on_secondary_container,
+                pal.primary,
+                anim_on,
+            )
+            .clicked()
             {
                 ui.ctx().copy_text(detail.clone());
                 state.info_toast = Some(StatusNotice {
@@ -1598,26 +1987,50 @@ fn render_error_detail_dialog(ui: &mut Ui, state: &mut AppState) {
                     level: NoticeLevel::Info,
                 });
             }
-            if pill_button(ui, "Đóng", Some(close_w), PillStyle::accent(32.0)).clicked() {
+            if m3_tonal_button(
+                ui,
+                None,
+                "Đóng",
+                Some(close_w),
+                36.0,
+                pal.primary,
+                pal.on_primary,
+                pal.on_primary,
+                anim_on,
+            )
+            .clicked()
+            {
                 state.close_dialog();
             }
-        } else if pill_button(ui, "Đóng", Some(total_w), PillStyle::accent(32.0)).clicked() {
+        } else if m3_tonal_button(
+            ui,
+            None,
+            "Đóng",
+            Some(total_w),
+            36.0,
+            pal.primary,
+            pal.on_primary,
+            pal.on_primary,
+            anim_on,
+        )
+        .clicked()
+        {
             state.close_dialog();
         }
     });
 }
 
-fn render_progress_bar(ui: &mut Ui, frac: f32) {
+fn render_progress_bar(ui: &mut Ui, frac: f32, pal: &M3Palette) {
     let width = ui.available_width().max(40.0);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 6.0), Sense::hover());
     let p = ui.painter();
     let cr = CornerRadius::same(3);
-    p.rect_filled(rect, cr, C_BG);
+    p.rect_filled(rect, cr, pal.surface_container_highest);
     let clamped = frac.clamp(0.0, 1.0);
     if clamped > 0.0 {
         let fill_w = (rect.width() * clamped).max(6.0);
         let fill_rect = Rect::from_min_size(rect.min, Vec2::new(fill_w, rect.height()));
-        p.rect_filled(fill_rect, cr, C_ACCENT);
+        p.rect_filled(fill_rect, cr, pal.primary);
     }
 }
 
@@ -2400,6 +2813,49 @@ mod tests {
                 && repair_rect.width() <= 356.0,
             "non-healthy ServiceRepair overflowed card bounds: {repair_rect:?}"
         );
+
+        // Verify all 4 Material 3 theme presets render every dialog cleanly inside 390x610.
+        for mode in [
+            UiThemeMode::Teal,
+            UiThemeMode::Purple,
+            UiThemeMode::Oled,
+            UiThemeMode::System,
+        ] {
+            state.client_config.ui_theme = mode;
+            state.settings_draft.ui_theme = mode;
+            for dialog in [
+                ActiveDialog::Settings,
+                ActiveDialog::About,
+                ActiveDialog::Update,
+                ActiveDialog::ServiceRepair,
+                ActiveDialog::ErrorDetail,
+                ActiveDialog::LogoutConfirm,
+            ] {
+                state.active_dialog = dialog;
+                for _ in 0..2 {
+                    let mut out = ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                Vec2::new(crate::ui::WINDOW_WIDTH, crate::ui::WINDOW_HEIGHT),
+                            )),
+                            ..Default::default()
+                        },
+                        |ui| {
+                            crate::ui::render_root(ui, &mut state, &store);
+                        },
+                    );
+                    out.textures_delta.clear();
+                }
+                let r = ctx
+                    .memory(|m| m.area_rect(egui::Id::unique("dialog_card")))
+                    .expect("themed dialog_card rect");
+                assert!(
+                    r.max.x <= crate::ui::WINDOW_WIDTH && r.max.y <= crate::ui::WINDOW_HEIGHT,
+                    "dialog {dialog:?} in theme {mode:?} overflowed bounds: {r:?}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -2568,5 +3024,135 @@ mod tests {
             !rendered.contains("• #") && !rendered.contains("• ▸"),
             "rendered UpdateDialog must not show raw `• #` or `• ▸` prefixes:\n{rendered}"
         );
+    }
+
+    #[test]
+    fn test_settings_theme_picker_live_preview_cancel_revert_and_save_persist() {
+        use freeton_core::storage::{CredentialStore, StorageError};
+        use std::sync::Mutex;
+
+        struct MemStore {
+            saved_json: Mutex<Option<String>>,
+        }
+        impl CredentialStore for MemStore {
+            fn get_password(&self, _: &str, account: &str) -> Result<Option<String>, StorageError> {
+                if account == freeton_core::storage::KEYRING_ACCOUNT_WG_CONFIG {
+                    Ok(self.saved_json.lock().unwrap().clone())
+                } else {
+                    Ok(None)
+                }
+            }
+            fn set_password(&self, _: &str, account: &str, value: &str) -> Result<(), StorageError> {
+                if account == freeton_core::storage::KEYRING_ACCOUNT_WG_CONFIG {
+                    *self.saved_json.lock().unwrap() = Some(value.to_owned());
+                }
+                Ok(())
+            }
+            fn delete_password(&self, _: &str, _: &str) -> Result<(), StorageError> {
+                Ok(())
+            }
+        }
+
+        let store = MemStore {
+            saved_json: Mutex::new(None),
+        };
+        let ctx = egui::Context::default();
+        let mut state = AppState::new(
+            true,
+            Some("user@proton.me".to_owned()),
+            ClientConfig::default(),
+            None,
+            Vec::new(),
+        );
+        state.window_visible = true;
+        assert_eq!(state.effective_ui_theme(), UiThemeMode::Teal);
+
+        state.open_settings_dialog();
+        state.settings_draft.ui_theme = UiThemeMode::Purple;
+        assert_eq!(state.effective_ui_theme(), UiThemeMode::Purple);
+
+        // Cancel reverts live preview to persisted Teal
+        state.close_dialog();
+        assert_eq!(state.effective_ui_theme(), UiThemeMode::Teal);
+
+        // Render Settings (advance time so dialog enter animation opens), click "OLED" chip, then Save
+        state.open_settings_dialog();
+        let make_input = |time: f64, events: Vec<egui::Event>| egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(
+                Pos2::ZERO,
+                Vec2::new(crate::ui::WINDOW_WIDTH, crate::ui::WINDOW_HEIGHT),
+            )),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        let mut settled = None;
+        for t in [0.0_f64, 0.3_f64] {
+            let mut o = ctx.run_ui(make_input(t, vec![]), |ui| {
+                crate::ui::render_root(ui, &mut state, &store);
+            });
+            o.textures_delta.clear();
+            settled = Some(o);
+        }
+        let out = settled.expect("settled settings frame");
+        let mut oled_pos = None;
+        for clipped in &out.shapes {
+            if let egui::epaint::Shape::Text(t) = &clipped.shape {
+                if t.galley.text() == "OLED" {
+                    oled_pos = Some(t.galley.rect.translate(t.pos.to_vec2()).center());
+                }
+            }
+        }
+        let pos = oled_pos.expect("OLED chip in Settings");
+        let _ = ctx.run_ui(
+            make_input(
+                0.35,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            ),
+            |ui| {
+                crate::ui::render_root(ui, &mut state, &store);
+            },
+        );
+        let _ = ctx.run_ui(
+            make_input(
+                0.37,
+                vec![egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            ),
+            |ui| {
+                crate::ui::render_root(ui, &mut state, &store);
+            },
+        );
+        assert_eq!(state.settings_draft.ui_theme, UiThemeMode::Oled);
+        assert_eq!(state.effective_ui_theme(), UiThemeMode::Oled);
+
+        state.save_settings_dialog();
+        assert_eq!(state.client_config.ui_theme, UiThemeMode::Oled);
+        assert_eq!(state.effective_ui_theme(), UiThemeMode::Oled);
+        let cmds = state.drain_commands();
+        assert!(
+            cmds.iter().any(|c| matches!(
+                c,
+                UiCommand::SaveClientConfig { config } if config.ui_theme == UiThemeMode::Oled
+            )),
+            "saving settings must emit SaveClientConfig with ui_theme=Oled"
+        );
+        store
+            .save_client_config(&state.client_config)
+            .expect("persist config");
+        let reloaded = store.load_client_config().expect("reload config");
+        assert_eq!(reloaded.ui_theme, UiThemeMode::Oled);
     }
 }

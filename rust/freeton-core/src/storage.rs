@@ -14,7 +14,7 @@ use windows::Win32::Security::Credentials::{
 };
 use windows::Win32::System::Registry::{
     RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY,
-    HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_SZ, REG_VALUE_TYPE,
+    HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_DWORD, REG_SZ, REG_VALUE_TYPE,
 };
 
 use crate::api::ServerNode;
@@ -57,6 +57,33 @@ pub const WINDOWS_GEO_REG_KEY: &str = r"Control Panel\International\Geo";
 
 /// Registry value name under `HKCU\Control Panel\International\Geo`.
 pub const WINDOWS_GEO_NAME_VALUE: &str = "Name";
+
+/// Registry subkey under `HKCU` holding the Windows DWM accent color (`AccentColor`).
+pub const WINDOWS_DWM_REG_KEY: &str = r"Software\Microsoft\Windows\DWM";
+
+/// Extracts `(r, g, b)` from a Windows DWM `0xAABBGGRR` DWORD color value.
+pub fn parse_dwm_abgr(dword: u32) -> (u8, u8, u8) {
+    let r = (dword & 0xFF) as u8;
+    let g = ((dword >> 8) & 0xFF) as u8;
+    let b = ((dword >> 16) & 0xFF) as u8;
+    (r, g, b)
+}
+
+/// Reads the user's Windows accent color `(r, g, b)` from `HKCU\Software\Microsoft\Windows\DWM\AccentColor`.
+pub fn read_windows_accent_color() -> Option<(u8, u8, u8)> {
+    read_reg_dword_in(WINDOWS_DWM_REG_KEY, "AccentColor").map(parse_dwm_abgr)
+}
+
+/// Material 3 color palette preset for the desktop UI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UiThemeMode {
+    #[default]
+    Teal,
+    Purple,
+    Oled,
+    System,
+}
 
 /// Normalizes a candidate ISO 3166-1 alpha-2 country code (e.g. `" vn "` -> `Some("VN")`).
 pub fn normalize_iso_country_code(raw: &str) -> Option<String> {
@@ -248,6 +275,8 @@ pub struct ClientConfig {
     pub allow_lan_access: bool,
     #[serde(default, deserialize_with = "deserialize_null_default")]
     pub excluded_ips: String,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    pub ui_theme: UiThemeMode,
 }
 
 impl Default for ClientConfig {
@@ -265,6 +294,7 @@ impl Default for ClientConfig {
             custom_update_url: String::new(),
             allow_lan_access: false,
             excluded_ips: String::new(),
+            ui_theme: UiThemeMode::default(),
         }
     }
 }
@@ -868,6 +898,49 @@ fn read_reg_sz_in(subkey: &str, value_name: &str) -> Option<String> {
     decode_reg_sz(&buf[..byte_len as usize])
 }
 
+fn read_reg_dword_in(subkey: &str, value_name: &str) -> Option<u32> {
+    let subkey_w = to_wide_nul(subkey);
+    let value_w = to_wide_nul(value_name);
+    let mut hkey = HKEY::default();
+
+    // SAFETY: `subkey_w` is null-terminated UTF-16 and `hkey` receives an open registry handle.
+    let open_err = unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(subkey_w.as_ptr()),
+            Some(0),
+            KEY_READ,
+            &mut hkey,
+        )
+    };
+    if open_err != WIN32_ERROR(0) {
+        return None;
+    }
+    let _guard = RegKeyGuard(hkey);
+
+    let mut value_type = REG_VALUE_TYPE(0);
+    let mut dword_val: u32 = 0;
+    let mut byte_len: u32 = std::mem::size_of::<u32>() as u32;
+    // SAFETY: `dword_val` holds 4 bytes matching `byte_len`.
+    let query_err = unsafe {
+        RegQueryValueExW(
+            hkey,
+            PCWSTR(value_w.as_ptr()),
+            None,
+            Some(&mut value_type),
+            Some(&mut dword_val as *mut u32 as *mut u8),
+            Some(&mut byte_len),
+        )
+    };
+    if query_err != WIN32_ERROR(0)
+        || value_type != REG_DWORD
+        || byte_len != std::mem::size_of::<u32>() as u32
+    {
+        return None;
+    }
+    Some(dword_val)
+}
+
 fn to_wide_nul(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(Some(0)).collect()
 }
@@ -1229,5 +1302,30 @@ mod tests {
             assert_eq!(code.len(), 2);
             assert!(code.chars().all(|c| c.is_ascii_uppercase()));
         }
+    }
+
+    #[test]
+    fn test_ui_theme_mode_roundtrips_and_parse_dwm_abgr() {
+        let legacy: ClientConfig = serde_json::from_str("{}").expect("deserialize legacy");
+        assert_eq!(legacy.ui_theme, UiThemeMode::Teal);
+
+        let null_theme: ClientConfig =
+            serde_json::from_str(r#"{"ui_theme": null}"#).expect("deserialize null theme");
+        assert_eq!(null_theme.ui_theme, UiThemeMode::Teal);
+
+        for mode in [
+            UiThemeMode::Teal,
+            UiThemeMode::Purple,
+            UiThemeMode::Oled,
+            UiThemeMode::System,
+        ] {
+            let mut cfg = ClientConfig::default();
+            cfg.ui_theme = mode;
+            let encoded = serde_json::to_string(&cfg).expect("serialize");
+            let decoded: ClientConfig = serde_json::from_str(&encoded).expect("deserialize");
+            assert_eq!(decoded.ui_theme, mode);
+        }
+
+        assert_eq!(parse_dwm_abgr(0xFF_D4_78_00), (0x00, 0x78, 0xD4));
     }
 }

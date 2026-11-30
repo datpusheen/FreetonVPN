@@ -1,19 +1,56 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use egui::{
-    Align, Color32, CornerRadius, CursorIcon, Layout, Margin, Pos2, Response, RichText, Sense,
-    Stroke, StrokeKind, Ui, Vec2,
+    Align, Color32, CornerRadius, CursorIcon, Layout, Margin, Pos2, Rect, Response, Sense, Ui,
+    Vec2,
 };
 use freeton_core::ping::get_country_display;
 use freeton_core::storage::CredentialStore;
 
 use crate::state::{AppState, ServiceHealthStatus};
 use crate::ui::globe::{render_globe_widget, GlobeAction, GlobeRenderInputs};
-use crate::ui::{
-    lerp_color, load_status_color, pill_button, ping_status_color, rounded_card, PillStyle,
-    C_ACCENT, C_BG, C_BORDER, C_CARD, C_CARD_HIGH, C_DANGER, C_SUCCESS, C_TEXT, C_TEXT_DIM,
-    C_TEXT_MUTED, C_TOGGLE_CONNECTING, C_TOGGLE_OFF, C_TOGGLE_ON, C_WARNING,
+use crate::ui::m3::{
+    m3_emphasized_ease, m3_surface_card, m3_switch, m3_tonal_button, paint_m3_icon,
+    paint_m3_ripple, M3Icon,
 };
+use crate::ui::theme::{palette, state_layer};
+use crate::ui::{lerp_color, load_status_color, ping_status_color};
+
+#[derive(Clone)]
+struct StatusCardAnim {
+    start_h: f32,
+    current_h: f32,
+    target_h: f32,
+    height_start_time: f64,
+    from_card_fill: Color32,
+    cur_card_fill: Color32,
+    to_card_fill: Color32,
+    from_title_col: Color32,
+    cur_title_col: Color32,
+    to_title_col: Color32,
+    from_sub_col: Color32,
+    cur_sub_col: Color32,
+    to_sub_col: Color32,
+    from_badge_bg: Color32,
+    cur_badge_bg: Color32,
+    to_badge_bg: Color32,
+    from_badge_fg: Color32,
+    cur_badge_fg: Color32,
+    to_badge_fg: Color32,
+    color_start_time: f64,
+    last_title: String,
+    last_sub: String,
+    prev_sub: Option<String>,
+    text_start_time: f64,
+}
+
+fn color_with_opacity(color: Color32, opacity: f32) -> Color32 {
+    let [r, g, b, a] = color.to_srgba_unmultiplied();
+    let scaled_a = (f32::from(a) * opacity.clamp(0.0, 1.0))
+        .round()
+        .clamp(0.0, 255.0) as u8;
+    Color32::from_rgba_unmultiplied(r, g, b, scaled_a)
+}
 
 pub(crate) fn handle_globe_action(state: &mut AppState, action: GlobeAction) {
     if let GlobeAction::ConnectCountry(server) = action {
@@ -28,111 +65,125 @@ pub(crate) fn handle_globe_action(state: &mut AppState, action: GlobeAction) {
 pub fn render_home_view(ui: &mut Ui, state: &mut AppState, store: &dyn CredentialStore) {
     ui.add_space(4.0);
 
+    let pal = palette(ui.ctx());
+    let anim_on = state.client_config.animations_enabled;
     let initial_avail_h = ui.available_height().max(0.0);
     let compact = initial_avail_h < 460.0
         || matches!(state.service_health, ServiceHealthStatus::Unavailable(_));
 
-    // 1. Merged Top Protection Status + Toggle Card
-    let (status_border, status_title, status_title_color, status_sub, status_sub_color) = if state
-        .closing
-    {
-        (
-            C_WARNING,
-            "ĐANG THOÁT...",
-            C_WARNING,
-            "Đang ngắt WireGuard Tunnel và dọn dẹp kết nối...".to_owned(),
-            C_TEXT_MUTED,
-        )
-    } else if state.is_connecting_vpn && !state.is_disconnecting_vpn {
-        let (country, entry_ip, addr, port) = if let Some(srv) = &state.selected_server {
+    // 1. Merged Top Protection Status + Toggle Card (M3 tonal container, borderless)
+    let (card_fill, status_title, status_title_color, status_sub, status_sub_color, badge_bg, badge_fg) =
+        if state.closing {
             (
-                srv.country.clone(),
-                if !srv.entry_ip.is_empty() {
-                    srv.entry_ip.clone()
-                } else if !srv.ping_target.is_empty() {
-                    srv.ping_target.clone()
-                } else {
-                    srv.domain.clone()
-                },
-                state.client_config.address.clone(),
-                state
-                    .client_config
-                    .port
-                    .trim()
-                    .parse::<u16>()
-                    .unwrap_or(51820),
+                pal.warning_container,
+                "ĐANG THOÁT...",
+                pal.on_warning_container,
+                "Đang ngắt WireGuard Tunnel và dọn dẹp kết nối...".to_owned(),
+                pal.on_warning_container,
+                state_layer(pal.warning_container, pal.surface, 0.25),
+                pal.warning,
+            )
+        } else if state.is_connecting_vpn && !state.is_disconnecting_vpn {
+            let (country, entry_ip, addr, port) = if let Some(srv) = &state.selected_server {
+                (
+                    srv.country.clone(),
+                    if !srv.entry_ip.is_empty() {
+                        srv.entry_ip.clone()
+                    } else if !srv.ping_target.is_empty() {
+                        srv.ping_target.clone()
+                    } else {
+                        srv.domain.clone()
+                    },
+                    state.client_config.address.clone(),
+                    state
+                        .client_config
+                        .port
+                        .trim()
+                        .parse::<u16>()
+                        .unwrap_or(51820),
+                )
+            } else {
+                state.effective_endpoint_and_interface()
+            };
+            let _ = country;
+            let srv_name = state
+                .selected_server
+                .as_ref()
+                .map(|s| s.name.as_str())
+                .unwrap_or("Proton Server");
+            (
+                pal.warning_container,
+                "ĐANG KẾT NỐI...",
+                pal.on_warning_container,
+                format!("{srv_name} • {entry_ip}:{port} • {addr}"),
+                pal.on_warning_container,
+                state_layer(pal.warning_container, pal.surface, 0.25),
+                pal.warning,
+            )
+        } else if state.is_disconnecting_vpn {
+            (
+                pal.warning_container,
+                "ĐANG NGẮT KẾT NỐI...",
+                pal.on_warning_container,
+                "Đang ngắt WireGuard Tunnel & hoàn trả mạng...".to_owned(),
+                pal.on_warning_container,
+                state_layer(pal.warning_container, pal.surface, 0.25),
+                pal.warning,
+            )
+        } else if state.tunnel_running && state.tunnel_verified {
+            let (country_code, entry_ip, addr, port) = state.effective_endpoint_and_interface();
+            let country_disp = get_country_display(&country_code);
+            let sub = if let Some(pub_ip) = &state.live_public_ip {
+                format!("Exit IP: {pub_ip} ({country_disp})\n{entry_ip}:{port} • {addr}")
+            } else {
+                format!("Mã hóa qua {country_disp} • {entry_ip}:{port}\nIP Nội bộ: {addr}")
+            };
+            (
+                pal.primary_container,
+                "ĐÃ KẾT NỐI",
+                pal.on_primary_container,
+                sub,
+                pal.on_primary_container,
+                state_layer(pal.primary_container, pal.surface, 0.25),
+                pal.on_primary_container,
+            )
+        } else if state.tunnel_running {
+            let reason = state
+                .tunnel_unverified_reason
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Tunnel đang bật nhưng chưa xác minh handshake/DNS.");
+            (
+                pal.warning_container,
+                "VPN CHƯA XÁC MINH",
+                pal.on_warning_container,
+                format!("{reason}\nBấm công tắc để ngắt hoặc chọn nước khác."),
+                pal.on_warning_container,
+                state_layer(pal.warning_container, pal.surface, 0.25),
+                pal.warning,
             )
         } else {
-            state.effective_endpoint_and_interface()
+            (
+                pal.surface_container,
+                "CHƯA BẬT VPN",
+                pal.on_surface,
+                "Gạt công tắc hoặc chạm quốc gia trên địa cầu".to_owned(),
+                pal.on_surface_variant,
+                pal.surface_container_high,
+                pal.on_surface_variant,
+            )
         };
-        let _ = country;
-        let srv_name = state
-            .selected_server
-            .as_ref()
-            .map(|s| s.name.as_str())
-            .unwrap_or("Proton Server");
-        (
-            C_WARNING,
-            "ĐANG KẾT NỐI...",
-            C_WARNING,
-            format!("{srv_name} • {entry_ip}:{port} • {addr}"),
-            C_TEXT,
-        )
-    } else if state.is_disconnecting_vpn {
-        (
-            C_WARNING,
-            "ĐANG NGẮT KẾT NỐI...",
-            C_WARNING,
-            "Đang ngắt WireGuard Tunnel & hoàn trả mạng...".to_owned(),
-            C_TEXT_MUTED,
-        )
-    } else if state.tunnel_running && state.tunnel_verified {
-        let (country_code, entry_ip, addr, port) = state.effective_endpoint_and_interface();
-        let country_disp = get_country_display(&country_code);
-        let sub = if let Some(pub_ip) = &state.live_public_ip {
-            format!("Exit IP: {pub_ip} ({country_disp})\n{entry_ip}:{port} • {addr}")
-        } else {
-            format!("Mã hóa qua {country_disp} • {entry_ip}:{port}\nIP Nội bộ: {addr}")
-        };
-        (C_SUCCESS, "ĐÃ KẾT NỐI", C_SUCCESS, sub, C_TEXT)
-    } else if state.tunnel_running {
-        let reason = state
-            .tunnel_unverified_reason
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or("Tunnel đang bật nhưng chưa xác minh handshake/DNS.");
-        (
-            C_WARNING,
-            "VPN CHƯA XÁC MINH",
-            C_WARNING,
-            format!("{reason}\nBấm công tắc để ngắt hoặc chọn nước khác."),
-            C_WARNING,
-        )
-    } else {
-        (
-            C_BORDER,
-            "CHƯA BẬT VPN",
-            C_TEXT,
-            "Gạt công tắc hoặc chạm quốc gia trên địa cầu".to_owned(),
-            C_TEXT_MUTED,
-        )
-    };
 
     let now_unix = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| i64::try_from(d.as_secs()).unwrap_or(0))
         .unwrap_or(0);
-    let (tone, timer_full_text) = state.formatted_session_timer(now_unix);
+    let (_tone, timer_full_text) = state.formatted_session_timer(now_unix);
     if state.tunnel_verified && state.window_visible {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_secs(1));
     }
-    let timer_color = match tone {
-        "success" => C_SUCCESS,
-        "warning" => C_WARNING,
-        _ => C_TEXT_DIM,
-    };
     let badge_text = if state.tunnel_verified {
         let hhmmss = timer_full_text
             .split_whitespace()
@@ -149,99 +200,224 @@ pub fn render_home_view(ui: &mut Ui, state: &mut AppState, store: &dyn Credentia
         "● Sẵn sàng".to_owned()
     };
 
-    let top_toggle_w = if compact { 64.0 } else { 72.0 };
-    let top_toggle_h = if compact { 34.0 } else { 38.0 };
-    let top_pad_y = if compact { 8 } else { 10 };
+    let top_toggle_w = 60.0;
+    let top_toggle_h = 34.0;
+    let top_pad_y = if compact { 10 } else { 12 };
     let mut toggle_clicked = false;
     let toggle_on =
         (state.tunnel_running || state.is_connecting_vpn) && !state.is_disconnecting_vpn;
 
-    rounded_card(
-        ui,
-        C_CARD,
-        status_border,
-        14,
-        Margin::symmetric(12, top_pad_y),
-        |ui| {
-            let row_w = ui.available_width();
-            ui.set_width(row_w);
-            let gap_x = 10.0;
-            let left_w = (row_w - top_toggle_w - gap_x).max(140.0);
-            ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
-                ui.spacing_mut().item_spacing.x = gap_x;
-                let left_resp = ui.allocate_ui_with_layout(
-                    Vec2::new(left_w, 0.0),
-                    Layout::top_down(Align::Min),
-                    |ui| {
-                        ui.set_width(left_w);
-                        ui.spacing_mut().item_spacing.y = 3.0;
-                        ui.allocate_ui_with_layout(
-                            Vec2::new(left_w, 18.0),
-                            Layout::left_to_right(Align::Center),
-                            |ui| {
-                                ui.spacing_mut().item_spacing.x = 6.0;
-                                ui.label(
-                                    RichText::new("KẾT NỐI CỦA BẠN")
-                                        .size(10.0)
-                                        .strong()
-                                        .color(C_TEXT_DIM),
-                                );
-                                let badge_style = PillStyle {
-                                    bg: C_CARD_HIGH,
-                                    fg: timer_color,
-                                    border: timer_color,
-                                    hover_bg: C_CARD_HIGH,
-                                    hover_fg: timer_color,
-                                    hover_border: timer_color,
-                                    radius: 6,
-                                    height: 18.0,
-                                    font_size: 9.5,
-                                    bold: true,
-                                    pad_x: 6.0,
-                                };
-                                let _ = pill_button(ui, &badge_text, None, badge_style);
-                            },
-                        );
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(status_title)
-                                    .size(if compact { 16.5 } else { 17.5 })
-                                    .strong()
-                                    .color(status_title_color),
-                            )
-                            .wrap(),
-                        );
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(status_sub)
-                                    .size(10.5)
-                                    .color(status_sub_color),
-                            )
-                            .wrap(),
-                        );
-                    },
-                );
+    let card_w = ui.available_width().max(180.0);
+    let pad_x = 14.0_f32;
+    let pad_y = top_pad_y as f32;
+    let gap_x = 10.0_f32;
+    let left_w = (card_w - pad_x * 2.0 - top_toggle_w - gap_x).max(140.0);
 
-                let left_h = left_resp.response.rect.height();
-                ui.allocate_ui_with_layout(
-                    Vec2::new(ui.available_width().max(top_toggle_w), left_h.max(top_toggle_h)),
-                    Layout::right_to_left(Align::Center),
-                    |ui| {
-                        if ios_toggle_switch(
-                            ui,
-                            "home_vpn_toggle",
-                            toggle_on,
-                            state.is_connecting_vpn,
-                            state.client_config.animations_enabled,
-                            Vec2::new(top_toggle_w, top_toggle_h),
-                        )
-                        .clicked()
-                        {
-                            toggle_clicked = true;
-                        }
-                    },
+    let title_font = crate::ui::semibold_font(ui.ctx(), if compact { 15.5 } else { 17.0 });
+    let badge_font = crate::ui::semibold_font(ui.ctx(), 10.2);
+    let sub_font = egui::FontId::proportional(10.8);
+
+    let title_measure = ui
+        .painter()
+        .layout_no_wrap(status_title.to_owned(), title_font.clone(), status_title_color);
+    let badge_measure = ui
+        .painter()
+        .layout_no_wrap(badge_text.clone(), badge_font.clone(), badge_fg);
+    let badge_size = Vec2::new(badge_measure.size().x + 12.0, 19.0);
+    let badge_wraps = title_measure.size().x + 7.0 + badge_size.x > left_w + 0.5;
+    let header_h = if badge_wraps {
+        title_measure.size().y + 3.0 + badge_size.y
+    } else {
+        title_measure.size().y.max(badge_size.y)
+    };
+    let sub_measure = ui
+        .painter()
+        .layout(status_sub.clone(), sub_font.clone(), status_sub_color, left_w);
+    let target_left_h = header_h + 4.0 + sub_measure.size().y;
+    let target_card_h = target_left_h.max(top_toggle_h) + pad_y * 2.0;
+
+    let status_anim_id = egui::Id::unique("freeton_status_card_anim");
+    let now_time = ui.ctx().input(|i| i.time);
+    let prev_anim = ui.ctx().data(|d| d.get_temp::<StatusCardAnim>(status_anim_id));
+
+    let (anim, text_t) = match prev_anim {
+        Some(mut a) if anim_on => {
+            if (target_card_h - a.target_h).abs() > 0.5 {
+                a.start_h = a.current_h;
+                a.target_h = target_card_h;
+                a.height_start_time = now_time;
+            }
+            let ht = ((now_time - a.height_start_time).max(0.0) / 0.28).clamp(0.0, 1.0) as f32;
+            a.current_h = a.start_h + (a.target_h - a.start_h) * m3_emphasized_ease(ht);
+
+            if a.to_card_fill != card_fill
+                || a.to_title_col != status_title_color
+                || a.to_sub_col != status_sub_color
+                || a.to_badge_bg != badge_bg
+                || a.to_badge_fg != badge_fg
+            {
+                a.from_card_fill = a.cur_card_fill;
+                a.from_title_col = a.cur_title_col;
+                a.from_sub_col = a.cur_sub_col;
+                a.from_badge_bg = a.cur_badge_bg;
+                a.from_badge_fg = a.cur_badge_fg;
+                a.to_card_fill = card_fill;
+                a.to_title_col = status_title_color;
+                a.to_sub_col = status_sub_color;
+                a.to_badge_bg = badge_bg;
+                a.to_badge_fg = badge_fg;
+                a.color_start_time = now_time;
+            }
+            let ct = ((now_time - a.color_start_time).max(0.0) / 0.24).clamp(0.0, 1.0) as f32;
+            let ce = 1.0 - (1.0 - ct).powi(3);
+            a.cur_card_fill = lerp_color(a.from_card_fill, a.to_card_fill, ce);
+            a.cur_title_col = lerp_color(a.from_title_col, a.to_title_col, ce);
+            a.cur_sub_col = lerp_color(a.from_sub_col, a.to_sub_col, ce);
+            a.cur_badge_bg = lerp_color(a.from_badge_bg, a.to_badge_bg, ce);
+            a.cur_badge_fg = lerp_color(a.from_badge_fg, a.to_badge_fg, ce);
+
+            if a.last_title != status_title || a.last_sub != status_sub {
+                a.prev_sub = Some(std::mem::replace(&mut a.last_sub, status_sub.clone()));
+                a.last_title = status_title.to_owned();
+                a.text_start_time = now_time;
+            }
+            let tt = ((now_time - a.text_start_time).max(0.0) / 0.22).clamp(0.0, 1.0) as f32;
+            if tt >= 1.0 {
+                a.prev_sub = None;
+            }
+            if (ht < 1.0 || ct < 1.0 || tt < 1.0) && state.window_visible {
+                ui.ctx().request_repaint();
+            }
+            (a, tt)
+        }
+        _ => (
+            StatusCardAnim {
+                start_h: target_card_h,
+                current_h: target_card_h,
+                target_h: target_card_h,
+                height_start_time: now_time - 1.0,
+                from_card_fill: card_fill,
+                cur_card_fill: card_fill,
+                to_card_fill: card_fill,
+                from_title_col: status_title_color,
+                cur_title_col: status_title_color,
+                to_title_col: status_title_color,
+                from_sub_col: status_sub_color,
+                cur_sub_col: status_sub_color,
+                to_sub_col: status_sub_color,
+                from_badge_bg: badge_bg,
+                cur_badge_bg: badge_bg,
+                to_badge_bg: badge_bg,
+                from_badge_fg: badge_fg,
+                cur_badge_fg: badge_fg,
+                to_badge_fg: badge_fg,
+                color_start_time: now_time - 1.0,
+                last_title: status_title.to_owned(),
+                last_sub: status_sub.clone(),
+                prev_sub: None,
+                text_start_time: now_time - 1.0,
+            },
+            1.0,
+        ),
+    };
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(status_anim_id, anim.clone()));
+
+    let (card_rect, _) = ui.allocate_exact_size(Vec2::new(card_w, anim.current_h), Sense::hover());
+    if ui.is_rect_visible(card_rect) {
+        ui.painter()
+            .rect_filled(card_rect, CornerRadius::same(24), anim.cur_card_fill);
+        let inner_clip = ui
+            .painter()
+            .with_clip_rect(card_rect.shrink2(Vec2::new(0.0, 2.0)));
+
+        let inner_h = (card_rect.height() - pad_y * 2.0).max(1.0);
+        let text_x = card_rect.left() + pad_x;
+        let text_top = card_rect.top() + pad_y + ((inner_h - target_left_h) * 0.5).max(0.0);
+
+        let title_galley = inner_clip.layout_no_wrap(
+            status_title.to_owned(),
+            title_font,
+            anim.cur_title_col,
+        );
+        let title_w = title_galley.size().x;
+        let title_h = title_galley.size().y;
+        let title_y = if badge_wraps {
+            text_top
+        } else {
+            text_top + (header_h - title_h) * 0.5
+        };
+        inner_clip.galley(Pos2::new(text_x, title_y), title_galley, anim.cur_title_col);
+
+        let badge_pos = if badge_wraps {
+            Pos2::new(text_x, text_top + title_h + 3.0)
+        } else {
+            Pos2::new(text_x + title_w + 7.0, text_top + (header_h - badge_size.y) * 0.5)
+        };
+        let badge_rect = Rect::from_min_size(badge_pos, badge_size);
+        let badge_galley = inner_clip.layout_no_wrap(badge_text, badge_font, anim.cur_badge_fg);
+        inner_clip.rect_filled(badge_rect, CornerRadius::same(10), anim.cur_badge_bg);
+        inner_clip.galley(
+            Pos2::new(
+                badge_rect.center().x - badge_galley.size().x * 0.5,
+                badge_rect.center().y - badge_galley.size().y * 0.5,
+            ),
+            badge_galley,
+            anim.cur_badge_fg,
+        );
+
+        let sub_base_y = text_top + header_h + 4.0;
+        if let Some(old_sub) = &anim.prev_sub {
+            if text_t < 0.65 {
+                let fade_p = (text_t / 0.65).clamp(0.0, 1.0);
+                let out_col = color_with_opacity(anim.cur_sub_col, 1.0 - fade_p);
+                let old_galley =
+                    inner_clip.layout(old_sub.clone(), sub_font.clone(), out_col, left_w);
+                inner_clip.galley(
+                    Pos2::new(text_x, sub_base_y - 4.0 * fade_p),
+                    old_galley,
+                    out_col,
                 );
-            });
+            }
+        }
+        let in_a = if anim.prev_sub.is_some() {
+            m3_emphasized_ease(text_t)
+        } else {
+            1.0
+        };
+        let in_col = color_with_opacity(anim.cur_sub_col, in_a);
+        let new_galley = inner_clip.layout(status_sub, sub_font, in_col, left_w);
+        inner_clip.galley(
+            Pos2::new(text_x, sub_base_y + 5.0 * (1.0 - in_a)),
+            new_galley,
+            in_col,
+        );
+    }
+
+    let switch_rect = Rect::from_min_size(
+        Pos2::new(
+            card_rect.right() - pad_x - top_toggle_w,
+            card_rect.center().y - top_toggle_h * 0.5,
+        ),
+        Vec2::new(top_toggle_w, top_toggle_h),
+    );
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .id_salt("home_status_toggle_slot")
+            .max_rect(switch_rect),
+        |ui| {
+            if m3_switch(
+                ui,
+                "home_vpn_toggle",
+                toggle_on,
+                state.is_connecting_vpn,
+                anim_on,
+                Vec2::new(top_toggle_w, top_toggle_h),
+            )
+            .clicked()
+            {
+                toggle_clicked = true;
+            }
         },
     );
     if toggle_clicked {
@@ -249,25 +425,17 @@ pub fn render_home_view(ui: &mut Ui, state: &mut AppState, store: &dyn Credentia
     }
 
     if matches!(state.service_health, ServiceHealthStatus::Unavailable(_)) && !state.closing {
-        ui.add_space(4.0);
-        let repair_pill = PillStyle {
-            bg: Color32::from_rgb(0x2b, 0x22, 0x16),
-            fg: C_WARNING,
-            border: C_WARNING,
-            hover_bg: Color32::from_rgb(0x3a, 0x2d, 0x1c),
-            hover_fg: C_TEXT,
-            hover_border: C_WARNING,
-            radius: 9,
-            height: 26.0,
-            font_size: 11.0,
-            bold: true,
-            pad_x: 10.0,
-        };
-        if pill_button(
+        ui.add_space(5.0);
+        if m3_tonal_button(
             ui,
-            "⚠ Dịch vụ VPN chưa sẵn sàng • Bấm để sửa (UAC)",
+            Some(M3Icon::Warning),
+            "Dịch vụ VPN chưa sẵn sàng • Bấm để sửa (UAC)",
             Some(ui.available_width()),
-            repair_pill,
+            28.0,
+            pal.warning_container,
+            pal.on_warning_container,
+            pal.on_warning_container,
+            anim_on,
         )
         .clicked()
         {
@@ -278,9 +446,9 @@ pub fn render_home_view(ui: &mut Ui, state: &mut AppState, store: &dyn Credentia
     // 2. Central Interactive 3D Globe Area + 3. Location Card + 4. Bottom Action Chips
     let available_after_status = ui.available_height().max(0.0);
     let spacing_y = ui.spacing().item_spacing.y;
-    let footer_chips_h = 34.0;
+    let footer_chips_h = 36.0;
     let footer_bottom_pad = 2.0;
-    let server_card_est_h = if compact { 90.0 } else { 98.0 };
+    let server_card_est_h = if compact { 76.0 } else { 82.0 };
     let between_card_and_chips = if compact { 6.0 } else { 8.0 };
     let reserved_bottom =
         server_card_est_h + between_card_and_chips + footer_chips_h + footer_bottom_pad;
@@ -309,12 +477,8 @@ pub fn render_home_view(ui: &mut Ui, state: &mut AppState, store: &dyn Credentia
     };
     handle_globe_action(state, globe_action);
 
-    // 3. Selected Server / Location Card (smooth hover-in / hover-out border & fill highlight)
-    let anim_dur = if state.client_config.animations_enabled {
-        0.14
-    } else {
-        0.0
-    };
+    // 3. Selected Server / Location Card (borderless M3 tonal card + ripple)
+    let anim_dur = if anim_on { 0.14 } else { 0.0 };
     let card_hover_id = ui.scope_id().with("home_server_card_hover");
     let prev_hovered = ui
         .ctx()
@@ -322,120 +486,135 @@ pub fn render_home_view(ui: &mut Ui, state: &mut AppState, store: &dyn Credentia
     let card_hover_t = ui
         .ctx()
         .animate_bool_with_time(card_hover_id, prev_hovered, anim_dur);
-    let card_fill = lerp_color(C_CARD, C_CARD_HIGH, card_hover_t * 0.35);
-    let card_border = lerp_color(C_BORDER, C_ACCENT, card_hover_t * 0.85);
-    let card_pad_y = if compact { 8 } else { 10 };
-    let server_card_resp = rounded_card(
+    let loc_fill = lerp_color(pal.surface_container, pal.surface_container_high, card_hover_t);
+    let card_pad_y = if compact { 9 } else { 11 };
+    let mut chip_clicked = false;
+
+    let server_card_inner = m3_surface_card(
         ui,
-        card_fill,
-        card_border,
-        14,
-        Margin::symmetric(12, card_pad_y),
+        loc_fill,
+        22,
+        Margin::symmetric(14, card_pad_y),
         |ui| {
             let card_inner_w = ui.available_width();
             ui.set_width(card_inner_w);
-            ui.spacing_mut().item_spacing.y = 3.0;
-            ui.horizontal(|ui| {
-                let lbl_resp = ui.label(
-                    RichText::new("VỊ TRÍ MÁY CHỦ")
-                        .size(10.0)
-                        .strong()
-                        .color(C_TEXT_DIM),
-                );
-                let rem_w =
-                    (card_inner_w - lbl_resp.rect.width() - ui.spacing().item_spacing.x).max(40.0);
-                ui.allocate_ui_with_layout(
-                    Vec2::new(rem_w, 16.0),
-                    Layout::right_to_left(Align::Center),
-                    |ui| {
-                        ui.label(
-                            RichText::new("Đổi vị trí ❯")
-                                .size(11.0)
-                                .strong()
-                                .color(C_ACCENT),
-                        );
-                    },
-                );
-            });
+            ui.spacing_mut().item_spacing.y = 6.0;
 
             let (title, ping_text, ping_color, load_text, load_color) =
                 if let Some(srv) = &state.selected_server {
                     let c_disp = get_country_display(&srv.country);
                     let title = format!("{c_disp} ({})", srv.name);
                     let pt = match srv.ping_ms {
-                        Some(ms) => format!("Ping: {ms:.0} ms"),
-                        None => "Ping: -- ms".to_owned(),
+                        Some(ms) => format!("{ms:.0} ms"),
+                        None => "-- ms".to_owned(),
                     };
                     let pc = ping_status_color(srv.ping_ms);
                     let lt = match srv.load {
-                        Some(pct) => format!("Tải: {pct:.0}%"),
-                        None => "Tải: --%".to_owned(),
+                        Some(pct) => format!("Tải {pct:.0}%"),
+                        None => "Tải --%".to_owned(),
                     };
                     let lc = load_status_color(srv.load);
                     (title, pt, pc, lt, lc)
                 } else {
                     (
                         "Đang tìm node tốt nhất...".to_owned(),
-                        "Ping: -- ms".to_owned(),
-                        C_TEXT_MUTED,
-                        "Tải: --%".to_owned(),
-                        C_TEXT_MUTED,
+                        "-- ms".to_owned(),
+                        pal.on_surface_variant,
+                        "Tải --%".to_owned(),
+                        pal.on_surface_variant,
                     )
                 };
 
-            ui.label(RichText::new(title).size(14.0).strong().color(C_TEXT));
-            ui.add_space(2.0);
+            ui.horizontal(|ui| {
+                let change_w = 78.0;
+                let title_w = (card_inner_w - change_w - 6.0).max(100.0);
+                ui.allocate_ui_with_layout(
+                    Vec2::new(title_w, 20.0),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        ui.add(
+                            egui::Label::new(crate::ui::semibold_text(
+                                ui.ctx(),
+                                title,
+                                14.0,
+                                pal.on_surface,
+                            ))
+                            .truncate(),
+                        );
+                    },
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 3.0;
+                    let (chev_rect, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
+                    paint_m3_icon(
+                        ui.painter(),
+                        chev_rect.center(),
+                        11.0,
+                        M3Icon::ChevronRight,
+                        pal.primary,
+                        0.0,
+                    );
+                    ui.add(
+                        egui::Label::new(crate::ui::semibold_text(
+                            ui.ctx(),
+                            "Đổi vị trí",
+                            11.5,
+                            pal.primary,
+                        ))
+                        .selectable(false),
+                    );
+                });
+            });
 
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                let ping_pill = PillStyle {
-                    bg: C_CARD_HIGH,
-                    fg: ping_color,
-                    border: C_BORDER,
-                    hover_bg: C_CARD_HIGH,
-                    hover_fg: ping_color,
-                    hover_border: C_ACCENT,
-                    radius: 7,
-                    height: 25.0,
-                    font_size: 11.0,
-                    bold: true,
-                    pad_x: 10.0,
-                };
-                if pill_button(ui, &ping_text, None, ping_pill).clicked() {
-                    state.show_drawer_view();
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if render_metric_chip(
+                    ui,
+                    &ping_text,
+                    ping_color,
+                    pal.surface_container_high,
+                    pal.on_surface,
+                )
+                .clicked()
+                {
+                    chip_clicked = true;
                 }
-
-                let load_pill = PillStyle {
-                    bg: C_CARD_HIGH,
-                    fg: load_color,
-                    border: C_BORDER,
-                    hover_bg: C_CARD_HIGH,
-                    hover_fg: load_color,
-                    hover_border: C_ACCENT,
-                    radius: 7,
-                    height: 25.0,
-                    font_size: 11.0,
-                    bold: true,
-                    pad_x: 10.0,
-                };
-                if pill_button(ui, &load_text, None, load_pill).clicked() {
-                    state.show_drawer_view();
+                if render_metric_chip(
+                    ui,
+                    &load_text,
+                    load_color,
+                    pal.surface_container_high,
+                    pal.on_surface,
+                )
+                .clicked()
+                {
+                    chip_clicked = true;
                 }
             });
         },
-    )
-    .response
-    .interact(Sense::click())
-    .on_hover_cursor(CursorIcon::PointingHand);
+    );
+    let server_card_rect = server_card_inner.response.rect;
+    let server_card_resp = server_card_inner
+        .response
+        .interact(Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand);
+    paint_m3_ripple(
+        ui,
+        server_card_rect,
+        CornerRadius::same(22),
+        &server_card_resp,
+        pal.primary,
+        anim_on,
+    );
 
+    let card_hovered = server_card_resp.hovered();
     ui.ctx()
-        .data_mut(|d| d.insert_temp(card_hover_id, server_card_resp.hovered()));
-    if server_card_resp.clicked() {
+        .data_mut(|d| d.insert_temp(card_hover_id, card_hovered));
+    if server_card_resp.clicked() || chip_clicked {
         state.show_drawer_view();
     }
 
-    // 4. Bottom Action Chips — allocate an explicit 34px strip above bottom margin so Layout::bottom_up
-    // never mis-measures horizontal row height and clips buttons past CentralPanel bounds.
+    // 4. Bottom Action Chips — M3 full-pill tonal buttons
     ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
         let row_w = ui.available_width();
         ui.allocate_ui_with_layout(
@@ -448,50 +627,80 @@ pub fn render_home_view(ui: &mut Ui, state: &mut AppState, store: &dyn Credentia
                 ui.spacing_mut().item_spacing.x = gap;
                 let total_w = ui.available_width();
                 let btn_w = ((total_w - gap * (count - 1) as f32) / count as f32).max(58.0);
-                let chip_style = PillStyle {
-                    font_size: if show_export { 11.0 } else { 12.0 },
-                    pad_x: if show_export { 6.0 } else { 10.0 },
-                    ..PillStyle::secondary(34.0)
-                };
 
                 if show_export
-                    && pill_button(ui, "💾 Xuất .conf", Some(btn_w), chip_style).clicked()
+                    && m3_tonal_button(
+                        ui,
+                        Some(M3Icon::Export),
+                        "Xuất",
+                        Some(btn_w),
+                        footer_chips_h,
+                        pal.surface_container_high,
+                        pal.on_surface,
+                        pal.primary,
+                        anim_on,
+                    )
+                    .on_hover_text("Xuất tệp WireGuard .conf")
+                    .clicked()
                 {
                     state.export_selected_conf();
                 }
 
-                if pill_button(ui, "Cài đặt", Some(btn_w), chip_style).clicked() {
+                if m3_tonal_button(
+                    ui,
+                    Some(M3Icon::Settings),
+                    "Cài đặt",
+                    Some(btn_w),
+                    footer_chips_h,
+                    pal.surface_container_high,
+                    pal.on_surface,
+                    pal.primary,
+                    anim_on,
+                )
+                .clicked()
+                {
                     state.open_settings_dialog();
                 }
 
-                if pill_button(ui, "Giới thiệu", Some(btn_w), chip_style).clicked() {
+                if m3_tonal_button(
+                    ui,
+                    Some(M3Icon::Info),
+                    "Giới thiệu",
+                    Some(btn_w),
+                    footer_chips_h,
+                    pal.surface_container_high,
+                    pal.on_surface,
+                    pal.primary,
+                    anim_on,
+                )
+                .clicked()
+                {
                     state.open_about_dialog();
                 }
 
-                let logout_style = PillStyle {
-                    fg: if state.is_logged_in {
-                        C_TEXT_MUTED
-                    } else {
-                        C_ACCENT
-                    },
-                    hover_fg: if state.is_logged_in {
-                        C_DANGER
-                    } else {
-                        C_ACCENT
-                    },
-                    hover_border: if state.is_logged_in {
-                        C_DANGER
-                    } else {
-                        C_ACCENT
-                    },
-                    ..chip_style
-                };
-                let auth_lbl = if state.is_logged_in {
-                    "Đăng xuất"
+                let (auth_icon, auth_lbl, auth_fg, auth_overlay) = if state.is_logged_in {
+                    (
+                        M3Icon::Logout,
+                        "Đăng xuất",
+                        pal.on_surface_variant,
+                        pal.error,
+                    )
                 } else {
-                    "🔑 Đăng nhập"
+                    (M3Icon::Login, "Đăng nhập", pal.primary, pal.primary)
                 };
-                if pill_button(ui, auth_lbl, Some(btn_w), logout_style).clicked() {
+                if m3_tonal_button(
+                    ui,
+                    Some(auth_icon),
+                    auth_lbl,
+                    Some(btn_w),
+                    footer_chips_h,
+                    pal.surface_container_high,
+                    auth_fg,
+                    auth_overlay,
+                    anim_on,
+                )
+                .clicked()
+                {
                     if state.is_logged_in {
                         state.request_logout(store);
                     } else {
@@ -501,77 +710,31 @@ pub fn render_home_view(ui: &mut Ui, state: &mut AppState, store: &dyn Credentia
             },
         );
     });
-
-    let _ = C_BG;
 }
 
-pub fn ios_toggle_switch(
+fn render_metric_chip(
     ui: &mut Ui,
-    id_salt: impl std::hash::Hash + std::fmt::Debug,
-    on: bool,
-    connecting: bool,
-    animations_enabled: bool,
-    size: Vec2,
+    text: &str,
+    dot_color: Color32,
+    bg: Color32,
+    fg: Color32,
 ) -> Response {
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    let response = response.on_hover_cursor(CursorIcon::PointingHand);
-
-    let anim_time = if animations_enabled { 0.16 } else { 0.0 };
-    let target = on;
-    let anim_id = egui::Id::unique("freeton_ios_toggle").with(id_salt);
-    let t = ui.ctx().animate_bool_with_time(anim_id, target, anim_time);
-
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), crate::ui::semibold_font(ui.ctx(), 11.0), fg);
+    let w = galley.size().x + 26.0;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 24.0), Sense::hover());
     if ui.is_rect_visible(rect) {
         let p = ui.painter();
-        let radius = rect.height() * 0.5;
-        let track_color = if connecting {
-            C_TOGGLE_CONNECTING
-        } else {
-            lerp_color(C_TOGGLE_OFF, C_TOGGLE_ON, t)
-        };
-        if connecting && animations_enabled {
-            let phase = (ui.ctx().input(|i| i.time) as f32 * 2.4).fract();
-            let expand = phase * 6.0;
-            let halo_alpha = ((1.0 - phase) * 95.0).round().clamp(0.0, 255.0) as u8;
-            let halo_rect = rect.expand(expand);
-            p.rect_stroke(
-                halo_rect,
-                CornerRadius::same((radius + expand).round().min(255.0) as u8),
-                Stroke::new(
-                    2.0,
-                    Color32::from_rgba_unmultiplied(0xf5, 0x9e, 0x0b, halo_alpha),
-                ),
-                StrokeKind::Outside,
-            );
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(33));
-        }
-        p.rect_filled(rect, CornerRadius::same(radius.round() as u8), track_color);
-
-        let knob_r = radius - (rect.height() * 0.045).max(2.5);
-        let min_x = rect.left() + radius;
-        let max_x = rect.right() - radius;
-        let knob_x = min_x + (max_x - min_x) * t;
-        let knob_y = rect.center().y;
-
-        p.circle_filled(
-            Pos2::new(knob_x, knob_y + 2.0),
-            knob_r,
-            Color32::from_rgb(0x11, 0x11, 0x16),
+        p.rect_filled(rect, CornerRadius::same(10), bg);
+        p.circle_filled(Pos2::new(rect.left() + 10.0, rect.center().y), 3.2, dot_color);
+        p.galley(
+            Pos2::new(rect.left() + 18.0, rect.center().y - galley.size().y * 0.5),
+            galley,
+            fg,
         );
-        p.circle_filled(Pos2::new(knob_x, knob_y), knob_r, Color32::WHITE);
-
-        if response.hovered() {
-            p.rect_stroke(
-                rect,
-                CornerRadius::same(radius.round() as u8),
-                Stroke::new(1.0, Color32::from_white_alpha(38)),
-                StrokeKind::Inside,
-            );
-        }
     }
-
-    response
+    resp
 }
 
 #[cfg(test)]
@@ -1067,8 +1230,8 @@ mod tests {
                 .lock()
                 .unwrap()
                 .iter()
-                .any(|d| *d == Duration::from_millis(33)),
-            "visible animated globe should schedule a 33ms smooth repaint, got {:?}",
+                .any(|d| *d == Duration::from_millis(16)),
+            "visible animated globe should schedule a 16ms smooth repaint, got {:?}",
             *live_delays.lock().unwrap()
         );
     }
@@ -1111,9 +1274,10 @@ mod tests {
             sub_rect: &mut Option<Rect>,
             toggle_knob_center_y: &mut Option<f32>,
         ) {
+            let pal = crate::ui::theme::M3Palette::teal();
             match s {
                 egui::epaint::Shape::Rect(r) => {
-                    if r.fill == crate::ui::C_CARD
+                    if r.fill == pal.surface_container
                         && r.rect.width() > 330.0
                         && r.rect.min.y > 40.0
                         && r.rect.min.y < 120.0
@@ -1123,14 +1287,17 @@ mod tests {
                 }
                 egui::epaint::Shape::Text(t) => {
                     let tr = t.galley.rect.translate(t.pos.to_vec2());
-                    if t.galley.text() == "KẾT NỐI CỦA BẠN" {
+                    if t.galley.text() == "CHƯA BẬT VPN" {
                         *heading_rect = Some(tr);
                     } else if t.galley.text().contains("Gạt công tắc") {
                         *sub_rect = Some(tr);
                     }
                 }
                 egui::epaint::Shape::Circle(c) => {
-                    if c.fill == Color32::WHITE && c.radius > 12.0 && c.center.y < 170.0 {
+                    if (c.fill == pal.outline || c.fill == pal.on_primary)
+                        && c.radius >= 6.0
+                        && c.center.y < 170.0
+                    {
                         *toggle_knob_center_y = Some(c.center.y);
                     }
                 }
@@ -1182,9 +1349,13 @@ mod tests {
 
         fn find_toggle_knob_x(shapes: &[egui::epaint::ClippedShape]) -> f32 {
             fn collect(shape: &egui::epaint::Shape, out: &mut Vec<f32>) {
+                let pal = crate::ui::theme::M3Palette::teal();
                 match shape {
                     egui::epaint::Shape::Circle(c) => {
-                        if c.fill == Color32::WHITE && c.radius >= 12.0 {
+                        let is_thumb_fill = c.fill == pal.outline
+                            || c.fill == pal.on_primary
+                            || c.fill == pal.warning_container;
+                        if is_thumb_fill && c.radius >= 6.0 && c.center.y < 220.0 {
                             out.push(c.center.x);
                         }
                     }
@@ -1301,5 +1472,128 @@ mod tests {
                 "toggle knob bounced during banner collapse at t={t:.2}: knob_x={knob_x:.2}, expected x_off={x_off:.2} (x_on={x_on:.2})"
             );
         }
+    }
+
+    #[test]
+    fn test_top_status_card_animates_height_and_color_smoothly_on_connect() {
+        use std::sync::{Arc, Mutex};
+        use std::time::Duration;
+
+        fn find_status_card(shapes: &[egui::epaint::ClippedShape]) -> (Rect, Color32) {
+            fn visit(s: &egui::epaint::Shape) -> Option<(Rect, Color32)> {
+                match s {
+                    egui::epaint::Shape::Rect(r)
+                        if r.rect.width() > 330.0 && r.rect.min.y > 40.0 && r.rect.min.y < 120.0 =>
+                    {
+                        Some((r.rect, r.fill))
+                    }
+                    egui::epaint::Shape::Vec(v) => v.iter().find_map(visit),
+                    _ => None,
+                }
+            }
+            shapes
+                .iter()
+                .find_map(|c| visit(&c.shape))
+                .expect("top status card rect")
+        }
+
+        let store = NoopStore;
+        let ctx = egui::Context::default();
+        let delays = Arc::new(Mutex::new(Vec::new()));
+        ctx.set_repaint_observer({
+            let delays = Arc::clone(&delays);
+            move |info| delays.lock().unwrap().push(info.delay)
+        });
+
+        let mut config = ClientConfig::default();
+        config.animations_enabled = true;
+        let mut state = AppState::new(
+            true,
+            Some("pishun@duck.com".to_owned()),
+            config,
+            None,
+            Vec::new(),
+        );
+        state.window_visible = true;
+        state.loading.visible = false;
+
+        let make_input = |time: f64| egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(
+                Pos2::ZERO,
+                Vec2::new(crate::ui::WINDOW_WIDTH, crate::ui::WINDOW_HEIGHT),
+            )),
+            time: Some(time),
+            ..Default::default()
+        };
+
+        // 1. Disconnected baseline
+        let mut out_off = ctx.run_ui(make_input(0.0), |ui| {
+            crate::ui::render_root(ui, &mut state, &store);
+        });
+        out_off.textures_delta.clear();
+        let (rect_off, fill_off) = find_status_card(&out_off.shapes);
+        let h_off = rect_off.height();
+
+        // 2. Connect with multi-line IP info -> starts expanding at t = 0.05
+        state.tunnel_running = true;
+        state.tunnel_verified = true;
+        state.live_public_ip = Some("198.51.100.42".to_owned());
+        delays.lock().unwrap().clear();
+        let mut out_start = ctx.run_ui(make_input(0.05), |ui| {
+            crate::ui::render_root(ui, &mut state, &store);
+        });
+        out_start.textures_delta.clear();
+        assert!(
+            delays.lock().unwrap().contains(&Duration::ZERO),
+            "starting status card expand must request immediate repaint"
+        );
+
+        // 3. Mid-expand at t = 0.14 -> strictly intermediate height and blended color
+        let mut out_mid = ctx.run_ui(make_input(0.14), |ui| {
+            crate::ui::render_root(ui, &mut state, &store);
+        });
+        out_mid.textures_delta.clear();
+        let (rect_mid, fill_mid) = find_status_card(&out_mid.shapes);
+        let h_mid = rect_mid.height();
+
+        // 4. Settled connected state at t = 0.50 -> reaches full height and primary_container
+        let mut out_on = ctx.run_ui(make_input(0.50), |ui| {
+            crate::ui::render_root(ui, &mut state, &store);
+        });
+        out_on.textures_delta.clear();
+        let (rect_on, fill_on) = find_status_card(&out_on.shapes);
+        let h_on = rect_on.height();
+        let pal = crate::ui::theme::M3Palette::teal();
+
+        assert!(
+            h_on > h_off + 8.0,
+            "connected 2-line card should be taller than disconnected 1-line card (h_off={h_off:.1}, h_on={h_on:.1})"
+        );
+        assert!(
+            h_mid > h_off + 1.0 && h_mid < h_on - 0.5,
+            "mid-expand height must interpolate smoothly without snapping (h_off={h_off:.1}, h_mid={h_mid:.1}, h_on={h_on:.1})"
+        );
+        assert_eq!(fill_on, pal.primary_container);
+        assert_ne!(fill_mid, fill_off);
+        assert_ne!(fill_mid, fill_on);
+
+        // 5. Disconnect at t = 0.60 -> mid-collapse at t = 0.70 must shrink smoothly
+        state.tunnel_running = false;
+        state.tunnel_verified = false;
+        state.live_public_ip = None;
+        let mut _out_disc = ctx.run_ui(make_input(0.60), |ui| {
+            crate::ui::render_root(ui, &mut state, &store);
+        });
+        _out_disc.textures_delta.clear();
+        let mut out_collapse = ctx.run_ui(make_input(0.70), |ui| {
+            crate::ui::render_root(ui, &mut state, &store);
+        });
+        out_collapse.textures_delta.clear();
+        let (rect_collapse, _) = find_status_card(&out_collapse.shapes);
+        let h_collapsing = rect_collapse.height();
+        assert!(
+            h_collapsing > h_off + 0.5 && h_collapsing < h_on - 1.0,
+            "mid-collapse height must shrink smoothly (h_off={h_off:.1}, h_collapsing={h_collapsing:.1}, h_on={h_on:.1})"
+        );
     }
 }

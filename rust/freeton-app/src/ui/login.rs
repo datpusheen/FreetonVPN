@@ -1,35 +1,43 @@
-use egui::{Align, Color32, CursorIcon, Key, Layout, Margin, RichText, Sense, TextEdit, Ui, Vec2};
+use egui::{Align, CursorIcon, Key, Layout, Margin, RichText, Sense, TextEdit, Ui, Vec2};
 use freeton_core::APP_NAME;
 
 use crate::state::{AppState, NoticeLevel};
-use crate::ui::{
-    open_external_url, pill_button, rounded_card, PillStyle, C_ACCENT, C_BG, C_BORDER, C_CARD,
-    C_CARD_HIGH, C_DANGER, C_SUCCESS, C_TEXT, C_TEXT_DIM, C_TEXT_MUTED, C_WARNING,
+use crate::ui::m3::{
+    m3_disabled_button, m3_filled_input, m3_icon_button, m3_surface_card, m3_tonal_button,
+    paint_m3_icon, M3Icon,
 };
+use crate::ui::open_external_url;
+use crate::ui::theme::palette;
 
 const SIGNUP_URL: &str = "https://account.protonvpn.com/signup";
 
 pub fn render_login_view(ui: &mut Ui, state: &mut AppState) {
     ui.add_space(4.0);
+    let pal = palette(ui.ctx());
+    let anim_on = state.client_config.animations_enabled;
 
     // 1. Hero Brand Card
-    rounded_card(ui, C_CARD, C_BORDER, 14, Margin::same(14), |ui| {
+    m3_surface_card(ui, pal.surface_container, 24, Margin::same(16), |ui| {
         ui.set_width(ui.available_width());
         ui.vertical_centered(|ui| {
-            crate::ui::render_brand_logo(ui, 42.0);
-            ui.add_space(4.0);
-            ui.label(RichText::new(APP_NAME).size(20.0).strong().color(C_TEXT));
+            crate::ui::render_brand_logo(ui, 44.0);
+            ui.add_space(6.0);
+            ui.label(crate::ui::semibold_text(
+                ui.ctx(),
+                APP_NAME,
+                20.0,
+                pal.on_surface,
+            ));
             ui.label(
                 RichText::new("by pishun • WireGuard Client")
                     .size(11.0)
-                    .italics()
-                    .color(C_ACCENT),
+                    .color(pal.primary),
             );
             ui.add_space(6.0);
             ui.label(
                 RichText::new("Kết nối mạng riêng ảo Proton VPN tốc độ cao, không giới hạn dung lượng với công nghệ WireGuard hiện đại.")
                     .size(11.5)
-                    .color(C_TEXT_MUTED),
+                    .color(pal.on_surface_variant),
             );
         });
     });
@@ -37,38 +45,63 @@ pub fn render_login_view(ui: &mut Ui, state: &mut AppState) {
     ui.add_space(10.0);
 
     // 2. Login Prompt Card
-    rounded_card(ui, C_CARD_HIGH, C_BORDER, 14, Margin::same(14), |ui| {
+    m3_surface_card(ui, pal.surface_container_high, 20, Margin::same(14), |ui| {
         ui.set_width(ui.available_width());
-        ui.label(
-            RichText::new("🔒 YÊU CẦU ĐĂNG NHẬP")
-                .size(11.0)
-                .strong()
-                .color(C_WARNING),
-        );
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let (ic_rect, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+            paint_m3_icon(
+                ui.painter(),
+                ic_rect.center(),
+                14.0,
+                M3Icon::Shield,
+                pal.primary,
+                0.0,
+            );
+            ui.label(crate::ui::semibold_text(
+                ui.ctx(),
+                "Yêu cầu đăng nhập",
+                12.5,
+                pal.on_surface,
+            ));
+        });
         ui.add_space(4.0);
         ui.label(
             RichText::new("Để tải danh sách máy chủ Free độc quyền và tự động cấp chứng chỉ WireGuard bảo mật từ Proton API, vui lòng đăng nhập tài khoản Proton của bạn.")
                 .size(11.5)
-                .color(C_TEXT_MUTED),
+                .color(pal.on_surface_variant),
         );
-        ui.add_space(4.0);
-        ui.label(
-            RichText::new("🛡️ Phiên đăng nhập được mã hóa & lưu trong Windows Credential Manager an toàn tuyệt đối.")
-                .size(10.5)
-                .italics()
-                .color(C_SUCCESS),
+        ui.add_space(8.0);
+        m3_surface_card(
+            ui,
+            pal.primary_container,
+            12,
+            Margin::symmetric(10, 6),
+            |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(
+                    RichText::new("Phiên đăng nhập được mã hóa & lưu trong Windows Credential Manager.")
+                        .size(10.5)
+                        .color(pal.on_primary_container),
+                );
+            },
         );
     });
 
     ui.add_space(12.0);
 
-    // 3. Primary SRP Login CTA (Browser login permanently removed)
+    // 3. Primary SRP Login CTA (M3 Filled Pill Button)
     let w = ui.available_width();
-    if pill_button(
+    if m3_tonal_button(
         ui,
-        "🔐 Đăng nhập Proton VPN (Email/Mật khẩu)",
+        Some(M3Icon::Login),
+        "Đăng nhập Proton VPN (Email/Mật khẩu)",
         Some(w),
-        PillStyle::accent(40.0),
+        42.0,
+        pal.primary,
+        pal.on_primary,
+        pal.on_primary,
+        anim_on,
     )
     .clicked()
     {
@@ -80,9 +113,9 @@ pub fn render_login_view(ui: &mut Ui, state: &mut AppState) {
         ui.add_space(4.0);
         let about_resp = ui
             .label(
-                RichText::new("ℹ️ Giới thiệu Freeton VPN")
+                RichText::new("Giới thiệu Freeton VPN")
                     .size(11.0)
-                    .color(C_TEXT_DIM),
+                    .color(pal.on_surface_variant),
             )
             .interact(Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand);
@@ -97,7 +130,7 @@ pub fn render_login_view(ui: &mut Ui, state: &mut AppState) {
                 RichText::new("Chưa có tài khoản? Đăng ký Proton miễn phí ↗")
                     .size(11.5)
                     .underline()
-                    .color(C_ACCENT),
+                    .color(pal.primary),
             )
             .interact(Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand);
@@ -108,212 +141,304 @@ pub fn render_login_view(ui: &mut Ui, state: &mut AppState) {
 }
 
 pub fn render_srp_view(ui: &mut Ui, state: &mut AppState) {
-    // Header with Back button & Title
+    let pal = palette(ui.ctx());
+    let anim_on = state.client_config.animations_enabled;
+
+    // Header with M3 circular Back button & Title
     ui.horizontal(|ui| {
-        let back_style = PillStyle {
-            fg: C_ACCENT,
-            hover_fg: crate::ui::C_ACCENT_HOVER,
-            radius: 7,
-            font_size: 11.5,
-            pad_x: 10.0,
-            ..PillStyle::secondary(26.0)
-        };
-        if pill_button(ui, "‹ Quay lại", Some(78.0), back_style).clicked() {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        if m3_icon_button(
+            ui,
+            "srp_back",
+            M3Icon::ArrowBack,
+            32.0,
+            pal.on_surface_variant,
+            pal.on_surface,
+            pal.on_surface,
+            0.0,
+            anim_on,
+        )
+        .on_hover_text("Quay lại")
+        .clicked()
+        {
             state.show_login_view();
         }
-
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.label(
-                RichText::new("Đăng Nhập Proton SRP")
-                    .size(14.0)
-                    .strong()
-                    .color(C_TEXT),
-            );
-        });
+        ui.add(
+            egui::Label::new(crate::ui::semibold_text(
+                ui.ctx(),
+                "Đăng nhập Proton SRP",
+                15.5,
+                pal.on_surface,
+            ))
+            .selectable(false),
+        );
     });
 
     ui.add_space(8.0);
 
-    // Hero Card
-    rounded_card(ui, C_CARD, C_BORDER, 14, Margin::same(10), |ui| {
-        ui.set_width(ui.available_width());
-        ui.vertical_centered(|ui| {
-            ui.label(
-                RichText::new("⚡ Mật mã Client-Side SRP")
-                    .size(12.5)
-                    .strong()
-                    .color(C_ACCENT),
-            );
-            ui.add_space(2.0);
-            ui.label(
-                RichText::new("Đăng nhập trực tiếp qua thư viện mật mã Proton API\nKhông mở trình duyệt • Không lưu mật khẩu trên máy")
-                    .size(11.0)
-                    .color(C_TEXT_MUTED),
-            );
-        });
-    });
+    // Hero SRP Info Banner
+    m3_surface_card(
+        ui,
+        pal.primary_container,
+        18,
+        Margin::symmetric(14, 10),
+        |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let (ic_rect, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
+                paint_m3_icon(
+                    ui.painter(),
+                    ic_rect.center(),
+                    16.0,
+                    M3Icon::Shield,
+                    pal.on_primary_container,
+                    0.0,
+                );
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.label(crate::ui::semibold_text(
+                        ui.ctx(),
+                        "Mật mã Client-Side SRP",
+                        12.5,
+                        pal.on_primary_container,
+                    ));
+                    ui.label(
+                        RichText::new("Đăng nhập trực tiếp qua Proton API • Không lưu mật khẩu")
+                            .size(10.5)
+                            .color(pal.on_primary_container),
+                    );
+                });
+            });
+        },
+    );
 
     ui.add_space(10.0);
 
     let mut enter_pressed = false;
+    let user_focus_id = ui.make_persistent_id("srp_user_focus");
+    let pass_focus_id = ui.make_persistent_id("srp_pass_focus");
+    let twofa_focus_id = ui.make_persistent_id("srp_2fa_focus");
+    let user_focused = ui
+        .ctx()
+        .data(|d| d.get_temp::<bool>(user_focus_id).unwrap_or(false));
+    let pass_focused = ui
+        .ctx()
+        .data(|d| d.get_temp::<bool>(pass_focus_id).unwrap_or(false));
+    let twofa_focused = ui
+        .ctx()
+        .data(|d| d.get_temp::<bool>(twofa_focus_id).unwrap_or(false));
 
     // Email / Username
     ui.label(
         RichText::new("EMAIL HOẶC USERNAME PROTON")
             .size(10.5)
             .strong()
-            .color(C_TEXT_MUTED),
+            .color(pal.on_surface_variant),
     );
-    ui.add_space(2.0);
-    rounded_card(ui, C_CARD, C_BORDER, 10, Margin::symmetric(8, 6), |ui| {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            ui.allocate_ui_with_layout(
-                Vec2::new(18.0, 20.0),
-                Layout::centered_and_justified(egui::Direction::LeftToRight),
-                |ui| {
-                    ui.label(RichText::new("✉").size(12.5).color(C_TEXT_DIM));
-                },
-            );
-            let resp = ui.add_sized(
-                Vec2::new(ui.available_width(), 20.0),
-                TextEdit::singleline(&mut state.srp_username)
-                    .frame(egui::Frame::NONE)
-                    .hint_text("name@proton.me")
-                    .text_color(C_TEXT),
-            );
-            if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                enter_pressed = true;
-            }
-        });
-    });
+    ui.add_space(3.0);
+    m3_filled_input(
+        ui,
+        pal.surface_container_high,
+        user_focused,
+        14,
+        Margin::symmetric(12, 8),
+        |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let (ic_rect, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+                paint_m3_icon(
+                    ui.painter(),
+                    ic_rect.center(),
+                    14.0,
+                    M3Icon::Mail,
+                    if user_focused {
+                        pal.primary
+                    } else {
+                        pal.on_surface_variant
+                    },
+                    0.0,
+                );
+                let resp = ui.add_sized(
+                    Vec2::new(ui.available_width(), 20.0),
+                    TextEdit::singleline(&mut state.srp_username)
+                        .frame(egui::Frame::NONE)
+                        .hint_text("name@proton.me")
+                        .text_color(pal.on_surface),
+                );
+                let user_has_focus = resp.has_focus();
+                ui.ctx()
+                    .data_mut(|d| d.insert_temp(user_focus_id, user_has_focus));
+                if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                    enter_pressed = true;
+                }
+            });
+        },
+    );
 
     ui.add_space(8.0);
 
-    // Password with Show/Hide toggle
+    // Password with M3 eye icon button
     ui.label(
         RichText::new("MẬT KHẨU PROTON")
             .size(10.5)
             .strong()
-            .color(C_TEXT_MUTED),
+            .color(pal.on_surface_variant),
     );
-    ui.add_space(2.0);
-    rounded_card(ui, C_CARD, C_BORDER, 10, Margin::symmetric(8, 6), |ui| {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            ui.allocate_ui_with_layout(
-                Vec2::new(18.0, 20.0),
-                Layout::centered_and_justified(egui::Direction::LeftToRight),
-                |ui| {
-                    ui.label(RichText::new("🔒").size(12.5).color(C_TEXT_DIM));
-                },
-            );
-            let eye_w = 22.0;
-            let input_w = (ui.available_width() - eye_w - 6.0).max(80.0);
-            let resp = ui.add_sized(
-                Vec2::new(input_w, 20.0),
-                TextEdit::singleline(&mut state.srp_password)
-                    .frame(egui::Frame::NONE)
-                    .password(!state.srp_show_password)
-                    .hint_text("••••••••")
-                    .text_color(C_TEXT),
-            );
-            if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                enter_pressed = true;
-            }
+    ui.add_space(3.0);
+    m3_filled_input(
+        ui,
+        pal.surface_container_high,
+        pass_focused,
+        14,
+        Margin::symmetric(12, 8),
+        |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let (ic_rect, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+                paint_m3_icon(
+                    ui.painter(),
+                    ic_rect.center(),
+                    14.0,
+                    M3Icon::Lock,
+                    if pass_focused {
+                        pal.primary
+                    } else {
+                        pal.on_surface_variant
+                    },
+                    0.0,
+                );
+                let eye_w = 22.0;
+                let input_w = (ui.available_width() - eye_w - 8.0).max(80.0);
+                let resp = ui.add_sized(
+                    Vec2::new(input_w, 20.0),
+                    TextEdit::singleline(&mut state.srp_password)
+                        .frame(egui::Frame::NONE)
+                        .password(!state.srp_show_password)
+                        .hint_text("••••••••")
+                        .text_color(pal.on_surface),
+                );
+                let pass_has_focus = resp.has_focus();
+                ui.ctx()
+                    .data_mut(|d| d.insert_temp(pass_focus_id, pass_has_focus));
+                if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                    enter_pressed = true;
+                }
 
-            let eye_color = if state.srp_show_password {
-                C_ACCENT
-            } else {
-                C_TEXT_DIM
-            };
-            let eye_resp = ui
-                .allocate_ui_with_layout(
-                    Vec2::new(eye_w, 20.0),
-                    Layout::centered_and_justified(egui::Direction::LeftToRight),
-                    |ui| ui.label(RichText::new("👁").size(13.0).color(eye_color)),
+                let eye_icon = if state.srp_show_password {
+                    M3Icon::EyeOff
+                } else {
+                    M3Icon::Eye
+                };
+                if m3_icon_button(
+                    ui,
+                    "srp_toggle_password",
+                    eye_icon,
+                    eye_w,
+                    if state.srp_show_password {
+                        pal.primary
+                    } else {
+                        pal.on_surface_variant
+                    },
+                    pal.on_surface,
+                    pal.primary,
+                    0.0,
+                    anim_on,
                 )
-                .inner
-                .interact(Sense::click())
-                .on_hover_cursor(CursorIcon::PointingHand);
-            if eye_resp.clicked() {
-                state.srp_show_password = !state.srp_show_password;
-            }
-        });
-    });
+                .clicked()
+                {
+                    state.srp_show_password = !state.srp_show_password;
+                }
+            });
+        },
+    );
 
     ui.add_space(8.0);
 
-    // 2FA / Recovery Code (never strip valid recovery chars)
+    // 2FA / Recovery Code
     ui.label(
         RichText::new("MÃ 2FA / RECOVERY CODE (NẾU CÓ)")
             .size(10.5)
             .strong()
-            .color(C_TEXT_MUTED),
+            .color(pal.on_surface_variant),
     );
-    ui.add_space(2.0);
-    rounded_card(ui, C_CARD, C_BORDER, 10, Margin::symmetric(8, 6), |ui| {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            ui.allocate_ui_with_layout(
-                Vec2::new(18.0, 20.0),
-                Layout::centered_and_justified(egui::Direction::LeftToRight),
-                |ui| {
-                    ui.label(RichText::new("🛡").size(12.0).color(C_TEXT_DIM));
-                },
-            );
-            let resp = ui.add_sized(
-                Vec2::new(ui.available_width(), 20.0),
-                TextEdit::singleline(&mut state.srp_2fa)
-                    .frame(egui::Frame::NONE)
-                    .hint_text("6 chữ số hoặc recovery code")
-                    .text_color(C_TEXT),
-            );
-            if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                enter_pressed = true;
-            }
-        });
-    });
+    ui.add_space(3.0);
+    m3_filled_input(
+        ui,
+        pal.surface_container_high,
+        twofa_focused,
+        14,
+        Margin::symmetric(12, 8),
+        |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let (ic_rect, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+                paint_m3_icon(
+                    ui.painter(),
+                    ic_rect.center(),
+                    14.0,
+                    M3Icon::Shield,
+                    if twofa_focused {
+                        pal.primary
+                    } else {
+                        pal.on_surface_variant
+                    },
+                    0.0,
+                );
+                let resp = ui.add_sized(
+                    Vec2::new(ui.available_width(), 20.0),
+                    TextEdit::singleline(&mut state.srp_2fa)
+                        .frame(egui::Frame::NONE)
+                        .hint_text("6 chữ số hoặc recovery code")
+                        .text_color(pal.on_surface),
+                );
+                let twofa_has_focus = resp.has_focus();
+                ui.ctx()
+                    .data_mut(|d| d.insert_temp(twofa_focus_id, twofa_has_focus));
+                if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                    enter_pressed = true;
+                }
+            });
+        },
+    );
 
     ui.add_space(8.0);
 
     // Status banner
     if let Some(status) = &state.srp_status {
-        let color = match status.level {
-            NoticeLevel::Warning => C_WARNING,
-            NoticeLevel::Error => C_DANGER,
-            NoticeLevel::Success => C_SUCCESS,
-            NoticeLevel::Info => C_ACCENT,
+        let (bg, fg) = match status.level {
+            NoticeLevel::Warning => (pal.warning_container, pal.on_warning_container),
+            NoticeLevel::Error => (pal.error_container, pal.on_error_container),
+            NoticeLevel::Success => (pal.success_container, pal.on_success_container),
+            NoticeLevel::Info => (pal.surface_container_high, pal.on_surface),
         };
-        ui.vertical_centered(|ui| {
-            ui.label(RichText::new(&status.text).size(11.5).color(color));
+        m3_surface_card(ui, bg, 14, Margin::symmetric(12, 8), |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(&status.text).size(11.0).color(fg));
         });
-        ui.add_space(6.0);
+        ui.add_space(8.0);
     } else {
         ui.add_space(10.0);
     }
 
     // Submit Button
     let w = ui.available_width();
-    let submit_style = if state.is_srp_logging_in {
-        PillStyle {
-            bg: C_CARD_HIGH,
-            fg: C_TEXT_DIM,
-            border: C_BORDER,
-            hover_bg: C_CARD_HIGH,
-            hover_fg: C_TEXT_DIM,
-            hover_border: C_BORDER,
-            ..PillStyle::accent(38.0)
-        }
-    } else {
-        PillStyle::accent(38.0)
-    };
-    let submit_label = if state.is_srp_logging_in {
-        "Đang xử lý..."
-    } else {
-        "Đăng nhập ngay ➔"
-    };
-    if pill_button(ui, submit_label, Some(w), submit_style).clicked() || enter_pressed {
+    if state.is_srp_logging_in {
+        let _ = m3_disabled_button(ui, "Đang xử lý...", Some(w), 40.0);
+    } else if m3_tonal_button(
+        ui,
+        Some(M3Icon::ArrowForward),
+        "Đăng nhập ngay",
+        Some(w),
+        40.0,
+        pal.primary,
+        pal.on_primary,
+        pal.on_primary,
+        anim_on,
+    )
+    .clicked()
+        || enter_pressed
+    {
         state.submit_srp_login();
     }
 
@@ -322,9 +447,9 @@ pub fn render_srp_view(ui: &mut Ui, state: &mut AppState) {
         ui.add_space(4.0);
         let foot = ui
             .label(
-                RichText::new("‹ Trở về trang Đăng nhập chính")
+                RichText::new("Trở về trang đăng nhập")
                     .size(11.5)
-                    .color(C_TEXT_MUTED),
+                    .color(pal.on_surface_variant),
             )
             .interact(Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand);
@@ -332,6 +457,4 @@ pub fn render_srp_view(ui: &mut Ui, state: &mut AppState) {
             state.show_login_view();
         }
     });
-
-    let _ = (Color32::BLACK, C_BG);
 }
