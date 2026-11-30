@@ -1,21 +1,21 @@
 {
-    "version":  "3.1.0",
-    "release_date":  "2026-11-28",
-    "title":  "Freeton VPN Desktop Client v3.1.0",
+    "version":  "3.2.0",
+    "release_date":  "2026-11-30",
+    "title":  "Freeton VPN Desktop Client v3.2.0",
     "changelog":  [
-                      "▸ Giao diện Địa cầu 3D tương tác",
-                      "Bản đồ địa cầu dot-matrix 3D ngay màn hình chính: Xoay tự do, tự động căn giữa về node đang chọn và vẽ đường cung bay trực tiếp tới máy chủ VPN.",
-                      "Ghim vị trí người dùng màu xanh dương \u0026 nút node thông minh: Tự động lấy tọa độ từ Proton API (dự phòng Geo Windows), làm xám các node chưa kết nối nhưng vẫn cho chọn nhanh.",
-                      "▸ Split Tunneling (Mạng LAN \u0026 IP loại trừ)",
-                      "Cho phép truy cập mạng LAN nội bộ: Một công tắc bật/tắt bỏ qua VPN cho các dải IP nội bộ (192.168.0.0/16, 172.16.0.0/12, 10.0.0.0/8, 169.254.0.0/16) mà vẫn giữ nguyên DNS VPN an toàn.",
-                      "Danh sách IP / CIDR không qua VPN tùy chỉnh: Hỗ trợ nhập thêm IP đơn lẻ hoặc subnet theo dấu phẩy/dòng mới, kiểm tra định dạng ngay trong Cài đặt.",
-                      "▸ Tối ưu giao diện, hiệu ứng \u0026 độ ổn định",
-                      "Sửa lỗi giật/nhảy lại trạng thái công tắc VPN khi thông báo hoặc thanh tải thu gọn; đồng bộ hiệu ứng đóng/mở mượt và căn thẳng hàng thẻ trạng thái trên cùng.",
-                      "Ghi log xoay vòng, CLI xem log realtime (Dev Mode) \u0026 tự đăng xuất an toàn khi RefreshToken hết hạn."
+                      "▸ Giao diện Material Design 3 (Material You) hoàn toàn mới",
+                      "Thiết kế lại toàn bộ màn hình Trang chủ, Địa cầu 3D, Ngăn chọn máy chủ, Đăng nhập, Cài đặt và Giới thiệu theo Material 3 với bề mặt nâng lớp, nút bấm dạng viên thuốc và công tắc M3.",
+                      "Hỗ trợ 3 chế độ chủ đề (Tối, Sáng, Theo màu hệ thống Windows) tự động sinh bảng màu Dynamic Color hài hòa trong không gian màu OKLCH.",
+                      "▸ Chuyển động mượt chuẩn Flutter \u0026 sắc nét ở 100% DPI",
+                      "Bổ sung hiệu ứng gợn sóng nhấn-giữ InkWell hai lớp cắt chuẩn theo bo góc, công tắc M3 giãn đầu nút khi chạm, mở rộng thẻ trạng thái Trang chủ mượt mà khi kết nối/ngắt và thanh cuộn nổi M3.",
+                      "Tối ưu độ sắc nét văn bản và viền ở mức scale 100% DPI với phông Segoe UI Semibold gốc, đồng thời giữ nguyên độ nét HiDPI (125%+).",
+                      "▸ Cải thiện Địa cầu 3D \u0026 trải nghiệm chi tiết",
+                      "Căn chuẩn đường cung bay kết nối hạ cánh trực tiếp vào chấm quốc gia trên địa cầu 3D và nâng nhịp xoay nền mượt 60 FPS.",
+                      "Nâng cấp các hàng bật/tắt trong Cài đặt theo kiểu SwitchListTile, ô nhập liệu có hiệu ứng viền nhấn và nền mờ chuẩn M3 cho hộp thoại."
                   ],
-    "download_url":  "https://github.com/datpusheen/FreetonVPN/releases/download/v3.1.0/FreetonVPN-Setup-x64.exe",
-    "file_size_bytes":  8353798,
-    "sha256":  "42ce9ca378b19de26d08017a44156d8f013f14ca6fae6c9ce32a8542cd167a57",
+    "download_url":  "https://github.com/datpusheen/FreetonVPN/releases/download/v3.2.0/FreetonVPN-Setup-x64.exe",
+    "file_size_bytes":  8392193,
+    "sha256":  "c998b91b9d6a987ff73311e541784fc3078e7bfd67d42421642f977fdc11cb60",
     "mandatory":  false,
     "min_supported_version":  "3.0.0"
 }
