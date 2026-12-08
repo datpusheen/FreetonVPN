@@ -1,21 +1,20 @@
 {
-    "version":  "3.2.0",
-    "release_date":  "2026-11-30",
-    "title":  "Freeton VPN Desktop Client v3.2.0",
-    "changelog":  [
-                      "▸ Giao diện Material Design 3 (Material You) hoàn toàn mới",
-                      "Thiết kế lại toàn bộ màn hình Trang chủ, Địa cầu 3D, Ngăn chọn máy chủ, Đăng nhập, Cài đặt và Giới thiệu theo Material 3 với bề mặt nâng lớp, nút bấm dạng viên thuốc và công tắc M3.",
-                      "Hỗ trợ 3 chế độ chủ đề (Tối, Sáng, Theo màu hệ thống Windows) tự động sinh bảng màu Dynamic Color hài hòa trong không gian màu OKLCH.",
-                      "▸ Chuyển động mượt chuẩn Flutter \u0026 sắc nét ở 100% DPI",
-                      "Bổ sung hiệu ứng gợn sóng nhấn-giữ InkWell hai lớp cắt chuẩn theo bo góc, công tắc M3 giãn đầu nút khi chạm, mở rộng thẻ trạng thái Trang chủ mượt mà khi kết nối/ngắt và thanh cuộn nổi M3.",
-                      "Tối ưu độ sắc nét văn bản và viền ở mức scale 100% DPI với phông Segoe UI Semibold gốc, đồng thời giữ nguyên độ nét HiDPI (125%+).",
-                      "▸ Cải thiện Địa cầu 3D \u0026 trải nghiệm chi tiết",
-                      "Căn chuẩn đường cung bay kết nối hạ cánh trực tiếp vào chấm quốc gia trên địa cầu 3D và nâng nhịp xoay nền mượt 60 FPS.",
-                      "Nâng cấp các hàng bật/tắt trong Cài đặt theo kiểu SwitchListTile, ô nhập liệu có hiệu ứng viền nhấn và nền mờ chuẩn M3 cho hộp thoại."
-                  ],
-    "download_url":  "https://github.com/datpusheen/FreetonVPN/releases/download/v3.2.0/FreetonVPN-Setup-x64.exe",
-    "file_size_bytes":  8392193,
-    "sha256":  "c998b91b9d6a987ff73311e541784fc3078e7bfd67d42421642f977fdc11cb60",
-    "mandatory":  false,
-    "min_supported_version":  "3.0.0"
+    "version": "3.3.0",
+    "release_date": "2026-12-08",
+    "title": "Freeton VPN Desktop Client v3.3.0",
+    "changelog": [
+        "▸ Chế độ Game (Game Mode) tối ưu ping đầu-cuối",
+        "Bổ sung wizard 3 bước đo ping trực tiếp (Direct) và qua từng node VPN / Cloudflare WARP để tự động gợi ý máy chủ tối ưu hoặc khuyên giữ kết nối trực tiếp.",
+        "Hỗ trợ VALORANT (13 cụm Riot Direct / AWS), Roblox (12 cụm Regional PoP) và Minecraft (Hypixel) kèm logo PNG nhúng, thanh tìm kiếm A–Z và nút yêu cầu thêm game mới qua GitHub Issue.",
+        "▸ Tích hợp Cloudflare WARP / WARP+ & Quản lý tài khoản",
+        "Thêm biểu tượng Tài khoản trên thanh tiêu đề để quản lý Proton VPN và Cloudflare WARP — hỗ trợ đăng ký WARP 1 chạm hoặc nhập file .conf WireGuard và tự động nhận diện WARP+.",
+        "Hỗ trợ dùng Cloudflare WARP độc lập (không cần đăng nhập Proton), hiển thị điểm PoP màu cam trên Địa cầu 3D và so sánh ping trực tiếp trong Chế độ Game.",
+        "▸ Nâng cấp độ nét 100% DPI & chi tiết giao diện",
+        "Tự động upscale tỷ lệ hiển thị 1.15× trên màn hình 100% DPI giúp chữ và chi tiết sắc nét hơn; đồng bộ hiệu ứng shimmer cho thanh tiến trình M3 và phóng to biểu tượng thanh dưới."
+    ],
+    "download_url": "https://github.com/datpusheen/FreetonVPN/releases/download/v3.3.0/FreetonVPN-Setup-x64.exe",
+    "file_size_bytes": 8746005,
+    "sha256": "30a7c1ac5ae4b93eb93aac35bd6663faddf726950fafa69d8ece5fedfa56090a",
+    "mandatory": false,
+    "min_supported_version": "3.0.0"
 }

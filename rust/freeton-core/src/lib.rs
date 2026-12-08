@@ -9,7 +9,7 @@ pub mod warp;
 pub mod wg;
 
 /// Application version string for Freeton VPN.
-pub const APP_VERSION: &str = "3.2.0";
+pub const APP_VERSION: &str = "3.3.0";
 
 /// Application display name for Freeton VPN.
 pub const APP_NAME: &str = "Freeton VPN";
