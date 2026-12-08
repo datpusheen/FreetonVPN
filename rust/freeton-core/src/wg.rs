@@ -22,6 +22,13 @@ pub const DEFAULT_TUNNEL_NAME: &str = "FreetonVPN";
 /// WireGuard tunnel interface MTU matching `proton_warp_material_gui.py`.
 pub const DEFAULT_WG_MTU: u16 = 1380;
 
+/// WireGuard tunnel interface MTU recommended for Cloudflare WARP.
+pub const WARP_DEFAULT_WG_MTU: u16 = 1280;
+
+fn default_wg_mtu() -> u16 {
+    DEFAULT_WG_MTU
+}
+
 /// WireGuard `AllowedIPs` value routing IPv4 traffic through the tunnel.
 pub const DEFAULT_WG_ALLOWED_IPS: &str = "0.0.0.0/0";
 
@@ -67,6 +74,8 @@ pub struct ValidatedTunnelSpec {
     pub port: u16,
     #[serde(default = "default_wg_allowed_ips")]
     pub allowed_ips: String,
+    #[serde(default = "default_wg_mtu")]
+    pub mtu: u16,
 }
 
 /// Commands sent from `freeton-app` to `FreetonVPNService` over `SERVICE_PIPE_NAME`.
@@ -519,6 +528,16 @@ fn normalize_and_validate_spec(
     } else {
         validate_allowed_ips_list(&spec.allowed_ips)?
     };
+    let mtu = if spec.mtu == 0 {
+        DEFAULT_WG_MTU
+    } else {
+        spec.mtu
+    };
+    if !(1200..=1500).contains(&mtu) {
+        return Err(WgError::InvalidInput(format!(
+            "mtu must be between 1200 and 1500 (got {mtu})"
+        )));
+    }
 
     let normalized = ValidatedTunnelSpec {
         server_name,
@@ -531,6 +550,7 @@ fn normalize_and_validate_spec(
         dns,
         port: spec.port,
         allowed_ips,
+        mtu,
     };
 
     let display_server_name = if normalized.server_name.is_empty() {
@@ -555,7 +575,7 @@ fn normalize_and_validate_spec(
          PrivateKey = {}\n\
          Address = {}\n\
          DNS = {}\n\
-         MTU = {DEFAULT_WG_MTU}\n\
+         MTU = {}\n\
          \n\
          [Peer]\n\
          PublicKey = {}\n\
@@ -567,6 +587,7 @@ fn normalize_and_validate_spec(
         normalized.private_key,
         normalized.address,
         normalized.dns,
+        normalized.mtu,
         normalized.server_pubkey,
         normalized.allowed_ips,
     );
@@ -640,6 +661,76 @@ pub fn validate_and_build_conf(
         dns: dns_raw.to_owned(),
         port,
         allowed_ips,
+        mtu: DEFAULT_WG_MTU,
+    };
+
+    normalize_and_validate_spec(&candidate)
+}
+
+/// Validates a Cloudflare WARP node + `WarpProfile` and client LAN/exclusion settings,
+/// returning `(ValidatedTunnelSpec, conf_content)` with WARP's MTU (`1280` by default).
+pub fn validate_and_build_warp_conf(
+    server: &ServerNode,
+    warp: &crate::warp::WarpProfile,
+    app_config: &ClientConfig,
+) -> Result<(ValidatedTunnelSpec, String), WgError> {
+    reject_control_chars("server.name", &server.name)?;
+    reject_control_chars("server.country", &server.country)?;
+    reject_control_chars("server.domain", &server.domain)?;
+    reject_control_chars("server.entry_ip", &server.entry_ip)?;
+    reject_control_chars("server.x25519_public_key", &server.x25519_public_key)?;
+    reject_control_chars("warp.private_key", &warp.private_key)?;
+    reject_control_chars("warp.peer_public_key", &warp.peer_public_key)?;
+    reject_control_chars("warp.address", &warp.address)?;
+    reject_control_chars("warp.dns", &warp.dns)?;
+    reject_control_chars("warp.endpoint_ip", &warp.endpoint_ip)?;
+    reject_control_chars("config.excluded_ips", &app_config.excluded_ips)?;
+
+    let endpoint_raw = if !warp.endpoint_ip.trim().is_empty() {
+        warp.endpoint_ip.trim()
+    } else {
+        server.entry_ip.trim()
+    };
+    let peer_pubkey = if !warp.peer_public_key.trim().is_empty() {
+        warp.peer_public_key.trim()
+    } else {
+        server.x25519_public_key.trim()
+    };
+    let address_raw = if warp.address.trim().is_empty() {
+        crate::warp::WARP_DEFAULT_ADDRESS
+    } else {
+        warp.address.trim()
+    };
+    let dns_raw = if warp.dns.trim().is_empty() {
+        crate::warp::WARP_DEFAULT_DNS
+    } else {
+        warp.dns.trim()
+    };
+    let port = if warp.endpoint_port == 0 {
+        crate::warp::WARP_DEFAULT_PORT
+    } else {
+        warp.endpoint_port
+    };
+    let mtu = if warp.mtu == 0 {
+        WARP_DEFAULT_WG_MTU
+    } else {
+        warp.mtu
+    };
+    let allowed_ips =
+        compute_allowed_ips(app_config.allow_lan_access, &app_config.excluded_ips, dns_raw)?;
+
+    let candidate = ValidatedTunnelSpec {
+        server_name: server.name.clone(),
+        country: server.country.clone(),
+        domain: server.domain.clone(),
+        entry_ip: endpoint_raw.to_owned(),
+        server_pubkey: peer_pubkey.to_owned(),
+        private_key: warp.private_key.clone(),
+        address: address_raw.to_owned(),
+        dns: dns_raw.to_owned(),
+        port,
+        allowed_ips,
+        mtu,
     };
 
     normalize_and_validate_spec(&candidate)

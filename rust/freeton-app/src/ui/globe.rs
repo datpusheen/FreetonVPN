@@ -28,6 +28,7 @@ const DEFAULT_REST_LON_DEG: f32 = 102.0;
 
 pub const C_USER_ORIGIN_BLUE: Color32 = Color32::from_rgb(0x38, 0xbd, 0xf8);
 pub const C_NODE_GREYED: Color32 = Color32::from_rgb(0x64, 0x74, 0x8b);
+pub const C_WARP_ORANGE: Color32 = Color32::from_rgb(0xF6, 0x82, 0x1F);
 
 pub fn format_server_count_label(count: usize) -> String {
     if count == 1 {
@@ -46,6 +47,7 @@ pub struct GlobeCountryMarker {
     pub server_count: usize,
     pub best_server: ServerNode,
     pub best_ping_ms: Option<f64>,
+    pub is_warp: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -261,14 +263,19 @@ fn valid_server_coords(srv: &ServerNode) -> Option<(f32, f32)> {
 
 pub fn build_country_markers(servers: &[ServerNode]) -> Vec<GlobeCountryMarker> {
     let mut grouped: HashMap<String, Vec<&ServerNode>> = HashMap::new();
+    let mut warp_nodes: Vec<&ServerNode> = Vec::new();
     for srv in servers {
+        if freeton_core::warp::is_warp_server(srv) {
+            warp_nodes.push(srv);
+            continue;
+        }
         let code = srv.country.trim().to_ascii_uppercase();
         if !code.is_empty() {
             grouped.entry(code).or_default().push(srv);
         }
     }
 
-    let mut markers = Vec::with_capacity(grouped.len());
+    let mut markers = Vec::with_capacity(grouped.len() + warp_nodes.len());
     for (code, list) in grouped {
         let mut lat_sum = 0.0_f64;
         let mut lon_sum = 0.0_f64;
@@ -311,6 +318,34 @@ pub fn build_country_markers(servers: &[ServerNode]) -> Vec<GlobeCountryMarker> 
             server_count: list.len(),
             best_server,
             best_ping_ms,
+            is_warp: false,
+        });
+    }
+
+    for srv in warp_nodes {
+        let code = srv.country.trim().to_ascii_uppercase();
+        let (lat, mut lon) = valid_server_coords(srv)
+            .or_else(|| fallback_country_coords(&code))
+            .unwrap_or((37.77, -122.41));
+        if markers
+            .iter()
+            .any(|m| (m.lat - lat).abs() < 2.2 && (m.lon - lon).abs() < 2.2)
+        {
+            lon = if lon + 2.5 <= 180.0 {
+                lon + 2.5
+            } else {
+                lon - 2.5
+            };
+        }
+        markers.push(GlobeCountryMarker {
+            country_code: "WARP".to_owned(),
+            display_name: srv.name.clone(),
+            lat,
+            lon,
+            server_count: 1,
+            best_server: srv.clone(),
+            best_ping_ms: srv.ping_ms,
+            is_warp: true,
         });
     }
 
@@ -520,6 +555,14 @@ fn target_coords_for_inputs(
     } else {
         inputs.connected_server.or(inputs.selected_server)
     }?;
+    if freeton_core::warp::is_warp_server(srv) {
+        if let Some(m) = markers.iter().find(|m| m.is_warp) {
+            return Some((m.country_code.clone(), (m.lat, m.lon)));
+        }
+        if let Some(coords) = valid_server_coords(srv) {
+            return Some(("WARP".to_owned(), coords));
+        }
+    }
     let cc = srv.country.trim().to_ascii_uppercase();
     if cc.is_empty() {
         return None;
@@ -1034,7 +1077,17 @@ pub fn render_globe_widget(
             let is_greyed_inactive = is_active_or_connecting && !is_target;
             let depth_fade: f32 = if pm.z > 0.08 { 1.0 } else { 0.45 };
 
-            let base_col = if is_target && is_active_or_connecting {
+            let base_col = if marker.is_warp {
+                if is_greyed_inactive {
+                    if is_hovered {
+                        lerp_color(C_NODE_GREYED, C_WARP_ORANGE, 0.55)
+                    } else {
+                        C_NODE_GREYED
+                    }
+                } else {
+                    C_WARP_ORANGE
+                }
+            } else if is_target && is_active_or_connecting {
                 accent_tone
             } else if is_greyed_inactive {
                 if is_hovered {
@@ -1326,6 +1379,19 @@ mod tests {
         let nl = markers.iter().find(|m| m.country_code == "NL").unwrap();
         let nl_fb = fallback_country_coords("NL").unwrap();
         assert!(nl.lat.is_finite() && (nl.lat - nl_fb.0).abs() < 1e-3);
+
+        // WARP server emits a dedicated orange-marker entry and nudges coords away from overlapping Proton SG.
+        let mut with_warp = servers.clone();
+        let mut warp = mk_srv("Cloudflare WARP (SIN)", "SG", Some(30.0), None, Some(1.35), Some(103.82));
+        warp.domain = freeton_core::warp::WARP_SERVER_DOMAIN.to_owned();
+        with_warp.push(warp);
+        let markers_warp = build_country_markers(&with_warp);
+        let wm = markers_warp
+            .iter()
+            .find(|m| m.is_warp)
+            .expect("dedicated WARP marker");
+        assert_eq!(wm.country_code, "WARP");
+        assert!((wm.lon - sg_fb.1).abs() >= 2.0, "WARP marker must offset from overlapping SG dot");
     }
 
     #[test]

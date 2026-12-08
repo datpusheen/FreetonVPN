@@ -1,0 +1,40 @@
+name: Yêu cầu thêm game (Game Mode)
+description: Đề xuất hỗ trợ thêm game mới cho chế độ tối ưu ping trong Freeton VPN.
+title: "[Game Request]: "
+labels: ["enhancement", "game-mode"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Cảm ơn bạn đã đề xuất game mới cho **Freeton VPN (Chế độ Game)**! Vui lòng điền các thông tin bên dưới để mình dễ kiểm tra cụm server và bổ sung vào app.
+  - type: input
+    id: game-name
+    attributes:
+      label: Tên game
+      description: Tên đầy đủ của game bạn muốn hỗ trợ đo ping và chọn node.
+      placeholder: "Ví dụ: Counter-Strike 2, League of Legends, Genshin Impact..."
+    validations:
+      required: true
+  - type: input
+    id: server-regions
+    attributes:
+      label: Khu vực / cụm server bạn hay chơi
+      description: Các máy chủ hoặc khu vực bạn thường kết nối.
+      placeholder: "Ví dụ: Singapore, Hong Kong, Tokyo, Asia..."
+    validations:
+      required: true
+  - type: textarea
+    id: server-endpoints
+    attributes:
+      label: IP hoặc tên miền server (nếu biết)
+      description: Không bắt buộc — nếu bạn biết địa chỉ server hoặc dải IP cụm máy chủ thì ghi giúp mình nhé.
+      placeholder: "Ví dụ: sgp-1.valve.net hoặc 103.28.54.x"
+    validations:
+      required: false
+  - type: textarea
+    id: notes
+    attributes:
+      label: Ghi chú thêm
+      description: Nền tảng (PC/Mobile), phiên bản/launcher hoặc thông tin bổ sung (nếu có).
+    validations:
+      required: false

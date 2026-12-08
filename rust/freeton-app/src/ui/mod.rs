@@ -1,5 +1,6 @@
 pub mod dialogs;
 pub mod drawer;
+pub mod game_mode;
 pub mod globe;
 pub mod globe_data;
 pub mod home;
@@ -13,8 +14,8 @@ use egui::epaint::text::{
     FontData, FontDefinitions, FontFamily, FontTweak, HintingTarget, SmoothHinting,
 };
 use egui::{
-    Align, Color32, CornerRadius, CursorIcon, Frame, Layout, Margin, Pos2, Rect, RichText, Sense,
-    Stroke, Ui, Vec2, ViewportCommand,
+    Align, Color32, Frame, Layout, Margin, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2,
+    ViewportCommand,
 };
 use freeton_core::storage::CredentialStore;
 use freeton_core::APP_NAME;
@@ -232,6 +233,9 @@ pub fn configure_fonts_and_style(ctx: &egui::Context) {
     visuals.text_options.font_hinting = true;
     visuals.text_options.subpixel_binning = false;
     ctx.set_visuals(visuals);
+    ctx.options_mut(|opt| {
+        opt.zoom_with_keyboard = false;
+    });
     theme::apply_palette_to_visuals(ctx, &theme::M3Palette::teal());
 }
 
@@ -304,6 +308,7 @@ fn view_id_salt(view: AppView) -> &'static str {
         AppView::Srp => "srp",
         AppView::Home => "home",
         AppView::Drawer => "drawer",
+        AppView::GameMode => "game_mode",
     }
 }
 
@@ -318,6 +323,7 @@ fn render_view_contents(
         AppView::Srp => login::render_srp_view(ui, state),
         AppView::Home => home::render_home_view(ui, state, store),
         AppView::Drawer => drawer::render_drawer_view(ui, state),
+        AppView::GameMode => game_mode::render_game_mode_view(ui, state),
     }
 }
 
@@ -659,72 +665,86 @@ fn render_top_bar(
                     }
                 }
 
-                let raw_chip = state.account_chip_text();
-                let chip_label = raw_chip
-                    .trim_start_matches('●')
-                    .trim_start_matches('○')
-                    .trim();
-                let chip_bg = if state.is_logged_in {
-                    pal.surface_container_high
+                let game_mode_active =
+                    state.current_view == crate::state::AppView::GameMode || state.game_mode_scanning;
+                let game_mode_tint = if game_mode_active {
+                    pal.primary
                 } else {
-                    pal.surface_container
+                    pal.on_surface_variant
                 };
-                let chip_fg = if state.is_logged_in {
+                let game_mode_resp = m3::m3_icon_button(
+                    ui,
+                    "top_bar_game_mode",
+                    m3::M3Icon::Gamepad,
+                    30.0,
+                    game_mode_tint,
+                    pal.primary,
+                    pal.primary,
+                    0.0,
+                    anim_on,
+                )
+                .on_hover_text("Game Mode — Đo ping tối ưu cho game");
+                bounds = bounds.union(game_mode_resp.rect);
+                if game_mode_resp.clicked() {
+                    if !state.is_logged_in {
+                        state.show_login_view();
+                    } else if state.current_view == crate::state::AppView::GameMode {
+                        state.show_home_view();
+                    } else {
+                        state.show_game_mode_view();
+                    }
+                }
+
+                let has_provider = state.has_any_provider();
+                let accounts_active = state.active_dialog == ActiveDialog::Accounts;
+                let user_tint = if accounts_active {
+                    pal.primary
+                } else if has_provider {
                     pal.on_surface
                 } else {
                     pal.on_surface_variant
                 };
-                let dot_col = if state.is_logged_in {
-                    pal.primary
-                } else {
-                    pal.outline
-                };
-                let chip_galley = ui.painter().layout_no_wrap(
-                    chip_label.to_owned(),
-                    egui::FontId::proportional(11.0),
-                    chip_fg,
-                );
-                let chip_w = (chip_galley.size().x + 28.0).clamp(64.0, 146.0);
-                let (chip_rect, chip_resp) =
-                    ui.allocate_exact_size(Vec2::new(chip_w, 30.0), Sense::click());
-                let chip_resp = chip_resp.on_hover_cursor(CursorIcon::PointingHand);
-                let chip_hover_t = ctx.animate_bool_with_time(
-                    chip_resp.id.with("hover"),
-                    chip_resp.hovered(),
-                    if anim_on { 0.12 } else { 0.0 },
-                );
-                if ui.is_rect_visible(chip_rect) {
-                    let p = ui.painter();
-                    let cr = CornerRadius::same(15);
-                    let layer_a = if chip_resp.is_pointer_button_down_on() {
-                        0.12
-                    } else {
-                        0.08 * chip_hover_t
-                    };
-                    p.rect_filled(
-                        chip_rect,
-                        cr,
-                        theme::state_layer(chip_bg, pal.on_surface, layer_a),
-                    );
-                    m3::paint_m3_ripple(ui, chip_rect, cr, &chip_resp, pal.primary, anim_on);
-                    let dot_center = Pos2::new(chip_rect.left() + 11.0, chip_rect.center().y);
-                    p.circle_filled(dot_center, 3.2, dot_col);
-                    p.galley(
-                        Pos2::new(
-                            chip_rect.left() + 19.0,
-                            chip_rect.center().y - chip_galley.size().y * 0.5,
-                        ),
-                        chip_galley,
-                        chip_fg,
-                    );
-                }
-                bounds = bounds.union(chip_resp.rect);
-                if chip_resp.clicked() {
-                    if state.is_logged_in {
-                        state.active_dialog = ActiveDialog::LogoutConfirm;
-                    } else {
-                        state.show_login_view();
+                let user_tooltip = match (state.active_account.as_deref(), state.warp_profile.as_ref()) {
+                    (Some(mail), Some(wp)) => {
+                        let pop = wp.colo.as_deref().unwrap_or("Anycast");
+                        let tag = if wp.is_warp_plus() { "WARP+" } else { "WARP" };
+                        format!("Tài khoản & Nguồn VPN\n• Proton: {mail}\n• {tag}: {pop}")
                     }
+                    (Some(mail), None) => format!("Tài khoản & Nguồn VPN\n• Proton: {mail}"),
+                    (None, Some(wp)) => {
+                        let pop = wp.colo.as_deref().unwrap_or("Anycast");
+                        let brand = wp.display_brand();
+                        format!("Tài khoản & Nguồn VPN\n• {brand} ({pop})")
+                    }
+                    (None, None) => "Tài khoản & Nguồn VPN (chưa kích hoạt)".to_owned(),
+                };
+                let accounts_resp = m3::m3_icon_button(
+                    ui,
+                    "top_bar_accounts",
+                    m3::M3Icon::User,
+                    30.0,
+                    user_tint,
+                    pal.primary,
+                    pal.primary,
+                    0.0,
+                    anim_on,
+                )
+                .on_hover_text(user_tooltip);
+                if ui.is_rect_visible(accounts_resp.rect) && has_provider {
+                    let dot_col = if state.warp_profile.is_some() && !state.is_logged_in {
+                        Color32::from_rgb(0xF6, 0x82, 0x1F)
+                    } else {
+                        pal.primary
+                    };
+                    let dot_pos = Pos2::new(
+                        accounts_resp.rect.right() - 5.0,
+                        accounts_resp.rect.bottom() - 5.0,
+                    );
+                    ui.painter().circle_filled(dot_pos, 3.0, dot_col);
+                }
+                bounds = bounds.union(accounts_resp.rect);
+                if accounts_resp.clicked() {
+                    state.open_accounts_dialog();
                 }
 
                 controls_rect = Some(bounds);
@@ -795,43 +815,17 @@ fn render_loading_bar(
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 4.0;
         ui.label(semibold_text(ctx, label_text, 10.5, pal.primary));
-        let width = ui.available_width().max(40.0);
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 4.0), Sense::hover());
-        let p = ui.painter();
-        let cr = CornerRadius::same(2);
-        p.rect_filled(rect, cr, pal.surface_container_high);
-        let target_frac = state.loading.progress.clamp(0.0, 1.0);
-        let anim_frac = ctx.animate_value_with_time(
+        m3::m3_progress_bar(
+            ui,
             egui::Id::unique("freeton_loading_frac"),
-            target_frac,
-            if animations_enabled { 0.22 } else { 0.0 },
+            state.loading.progress,
+            4.0,
+            pal.surface_container_high,
+            pal.primary,
+            state.loading.visible,
+            animations_enabled,
+            state.window_visible,
         );
-        if (anim_frac - target_frac).abs() > 0.005 {
-            ctx.request_repaint();
-        }
-        if anim_frac > 0.0 {
-            let fill_w = (rect.width() * anim_frac).max(4.0);
-            let fill_rect = Rect::from_min_size(rect.min, Vec2::new(fill_w, rect.height()));
-            p.rect_filled(fill_rect, cr, pal.primary);
-
-            // Subtle traveling shimmer highlight while visible.
-            if animations_enabled && state.loading.visible && fill_w > 18.0 {
-                let time = ctx.input(|i| i.time) as f32;
-                let cycle = (time * 1.15).fract();
-                let shimmer_w = (fill_w * 0.28).clamp(12.0, 48.0);
-                let x = fill_rect.left() - shimmer_w + (fill_w + shimmer_w) * cycle;
-                let clipped_min_x = x.max(fill_rect.left());
-                let clipped_max_x = (x + shimmer_w).min(fill_rect.right());
-                if clipped_max_x > clipped_min_x {
-                    let shimmer_rect = Rect::from_min_max(
-                        Pos2::new(clipped_min_x, fill_rect.top()),
-                        Pos2::new(clipped_max_x, fill_rect.bottom()),
-                    );
-                    p.rect_filled(shimmer_rect, cr, Color32::from_white_alpha(64));
-                }
-                ctx.request_repaint();
-            }
-        }
     });
 }
 

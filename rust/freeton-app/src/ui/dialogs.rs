@@ -325,6 +325,7 @@ pub fn render_dialog_overlay(
                     ui.set_width(324.0);
                 match dialog {
                     ActiveDialog::None => {}
+                    ActiveDialog::Accounts => render_accounts_dialog(ui, state, &pal, anim_on),
                     ActiveDialog::LogoutConfirm => {
                         render_logout_confirm_dialog(ui, state, store, &pal, anim_on)
                     }
@@ -352,6 +353,319 @@ fn render_section_header(ui: &mut Ui, icon: M3Icon, title: &str, color: Color32)
         paint_m3_icon(ui.painter(), ic_rect.center(), 12.5, icon, color, 0.0);
         ui.label(crate::ui::semibold_text(ui.ctx(), title, 10.8, color));
     });
+}
+
+fn render_accounts_dialog(
+    ui: &mut Ui,
+    state: &mut AppState,
+    pal: &M3Palette,
+    anim_on: bool,
+) {
+    ui.label(crate::ui::semibold_text(
+        ui.ctx(),
+        "Tài khoản & Nguồn VPN",
+        16.0,
+        pal.on_surface,
+    ));
+    ui.add_space(4.0);
+    ui.label(
+        RichText::new("Quản lý đăng nhập Proton VPN và cấu hình Cloudflare WARP (WireGuard).")
+            .size(11.0)
+            .color(pal.on_surface_variant),
+    );
+    ui.add_space(10.0);
+
+    // 1. Proton VPN Card
+    m3_surface_card(
+        ui,
+        pal.surface_container,
+        16,
+        Margin::symmetric(12, 10),
+        |ui| {
+            let inner_w = ui.available_width();
+            ui.set_width(inner_w);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let (dot_r, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+                let dot_c = if state.is_logged_in {
+                    pal.primary
+                } else {
+                    pal.outline
+                };
+                ui.painter().circle_filled(dot_r.center(), 4.0, dot_c);
+                ui.label(crate::ui::semibold_text(
+                    ui.ctx(),
+                    "Proton VPN",
+                    13.0,
+                    pal.on_surface,
+                ));
+            });
+            ui.add_space(3.0);
+            if state.is_logged_in {
+                let email = state
+                    .active_account
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or("Đã đăng nhập");
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(email)
+                            .size(11.4)
+                            .color(pal.on_surface_variant),
+                    )
+                    .truncate(),
+                );
+                ui.add_space(8.0);
+                if m3_tonal_button(
+                    ui,
+                    Some(M3Icon::Logout),
+                    "Đăng xuất / Đổi tài khoản Proton",
+                    Some(inner_w),
+                    32.0,
+                    pal.surface_container_highest,
+                    pal.on_surface,
+                    pal.on_surface,
+                    anim_on,
+                )
+                .clicked()
+                {
+                    state.active_dialog = ActiveDialog::LogoutConfirm;
+                }
+            } else {
+                ui.label(
+                    RichText::new("Chưa đăng nhập tài khoản Proton Free")
+                        .size(11.2)
+                        .color(pal.on_surface_variant),
+                );
+                ui.add_space(8.0);
+                if m3_tonal_button(
+                    ui,
+                    Some(M3Icon::Login),
+                    "Đăng nhập Proton VPN",
+                    Some(inner_w),
+                    32.0,
+                    pal.primary_container,
+                    pal.on_primary_container,
+                    pal.on_primary_container,
+                    anim_on,
+                )
+                .clicked()
+                {
+                    state.close_dialog();
+                    state.show_login_view();
+                }
+            }
+        },
+    );
+
+    ui.add_space(8.0);
+
+    // 2. Cloudflare WARP Card
+    let warp_orange = Color32::from_rgb(0xF6, 0x82, 0x1F);
+    m3_surface_card(
+        ui,
+        pal.surface_container,
+        16,
+        Margin::symmetric(12, 10),
+        |ui| {
+            let inner_w = ui.available_width();
+            ui.set_width(inner_w);
+            let is_plus = state
+                .warp_profile
+                .as_ref()
+                .is_some_and(freeton_core::warp::WarpProfile::is_warp_plus);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let (dot_r, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+                let dot_c = if state.warp_profile.is_some() {
+                    warp_orange
+                } else {
+                    pal.outline
+                };
+                ui.painter().circle_filled(dot_r.center(), 4.0, dot_c);
+                let card_title = if is_plus {
+                    "Cloudflare WARP+"
+                } else {
+                    "Cloudflare WARP (WireGuard)"
+                };
+                ui.label(crate::ui::semibold_text(
+                    ui.ctx(),
+                    card_title,
+                    13.0,
+                    pal.on_surface,
+                ));
+                if is_plus {
+                    egui::Frame::NONE
+                        .fill(Color32::from_rgba_unmultiplied(0xF6, 0x82, 0x1F, 36))
+                        .corner_radius(CornerRadius::same(6))
+                        .inner_margin(Margin::symmetric(6, 1))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new("PLUS")
+                                    .size(10.0)
+                                    .strong()
+                                    .color(warp_orange),
+                            );
+                        });
+                }
+            });
+            ui.add_space(3.0);
+
+            if let Some(wp) = &state.warp_profile {
+                let pop_txt = match (wp.colo.as_deref(), wp.city.as_deref()) {
+                    (Some(c), Some(city)) => format!("PoP: {c} ({city})"),
+                    (Some(c), None) => format!("PoP: {c}"),
+                    _ => "Anycast (chưa đo PoP)".to_owned(),
+                };
+                let ping_txt = wp
+                    .ping_ms
+                    .map(|ms| format!(" • {ms:.0} ms"))
+                    .unwrap_or_default();
+                let addr_ip = wp.address.split('/').next().unwrap_or(&wp.address);
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!("{pop_txt}{ping_txt} • {addr_ip}"))
+                            .size(11.0)
+                            .color(pal.on_surface_variant),
+                    )
+                    .truncate(),
+                );
+                ui.add_space(8.0);
+                if state.warp_busy {
+                    m3_disabled_button(ui, "Đang xử lý Cloudflare WARP...", Some(inner_w), 32.0);
+                } else {
+                    ui.horizontal(|ui| {
+                        let gap = 6.0;
+                        ui.spacing_mut().item_spacing.x = gap;
+                        let regen_w = ((inner_w - gap * 2.0) * 0.40).max(80.0);
+                        let import_w = ((inner_w - gap * 2.0) * 0.36).max(74.0);
+                        let del_w = (inner_w - gap * 2.0 - regen_w - import_w).max(52.0);
+                        if m3_tonal_button(
+                            ui,
+                            None,
+                            "Tạo mới",
+                            Some(regen_w),
+                            32.0,
+                            pal.secondary_container,
+                            pal.on_secondary_container,
+                            pal.on_secondary_container,
+                            anim_on,
+                        )
+                        .clicked()
+                        {
+                            state.activate_warp_auto();
+                        }
+                        if m3_tonal_button(
+                            ui,
+                            None,
+                            "Nhập .conf",
+                            Some(import_w),
+                            32.0,
+                            pal.surface_container_highest,
+                            pal.on_surface,
+                            pal.on_surface,
+                            anim_on,
+                        )
+                        .clicked()
+                        {
+                            state.pick_and_import_warp_conf();
+                        }
+                        if m3_tonal_button(
+                            ui,
+                            None,
+                            "Xóa",
+                            Some(del_w),
+                            32.0,
+                            pal.error_container,
+                            pal.on_error_container,
+                            pal.on_error_container,
+                            anim_on,
+                        )
+                        .clicked()
+                        {
+                            state.delete_warp_profile();
+                        }
+                    });
+                }
+            } else {
+                ui.label(
+                    RichText::new("Chưa kích hoạt — tạo nhanh khóa WARP hoặc nạp file wgcf .conf.")
+                        .size(11.0)
+                        .color(pal.on_surface_variant),
+                );
+                ui.add_space(8.0);
+                if state.warp_busy {
+                    m3_disabled_button(ui, "Đang kích hoạt Cloudflare WARP...", Some(inner_w), 32.0);
+                } else {
+                    ui.horizontal(|ui| {
+                        let gap = 6.0;
+                        ui.spacing_mut().item_spacing.x = gap;
+                        let auto_w = ((inner_w - gap) * 0.56).max(110.0);
+                        let import_w = (inner_w - gap - auto_w).max(80.0);
+                        if m3_tonal_button(
+                            ui,
+                            None,
+                            "Kích hoạt tự động",
+                            Some(auto_w),
+                            32.0,
+                            pal.primary_container,
+                            pal.on_primary_container,
+                            pal.on_primary_container,
+                            anim_on,
+                        )
+                        .clicked()
+                        {
+                            state.activate_warp_auto();
+                        }
+                        if m3_tonal_button(
+                            ui,
+                            None,
+                            "Nhập .conf",
+                            Some(import_w),
+                            32.0,
+                            pal.surface_container_highest,
+                            pal.on_surface,
+                            pal.on_surface,
+                            anim_on,
+                        )
+                        .clicked()
+                        {
+                            state.pick_and_import_warp_conf();
+                        }
+                    });
+                }
+            }
+
+            if let Some(notice) = &state.warp_status_msg {
+                ui.add_space(6.0);
+                let col = match notice.level {
+                    crate::state::NoticeLevel::Success => crate::ui::C_METRIC_GREEN,
+                    crate::state::NoticeLevel::Warning => pal.warning,
+                    crate::state::NoticeLevel::Error => pal.error,
+                    crate::state::NoticeLevel::Info => pal.primary,
+                };
+                ui.label(RichText::new(&notice.text).size(10.6).color(col));
+            }
+        },
+    );
+
+    ui.add_space(12.0);
+    let close_w = ui.available_width();
+    if m3_tonal_button(
+        ui,
+        None,
+        "Đóng",
+        Some(close_w),
+        34.0,
+        pal.surface_container_highest,
+        pal.on_surface,
+        pal.on_surface,
+        anim_on,
+    )
+    .clicked()
+    {
+        state.close_dialog();
+    }
 }
 
 fn render_logout_confirm_dialog(
@@ -2748,6 +3062,7 @@ mod tests {
         });
 
         for dialog in [
+            ActiveDialog::Accounts,
             ActiveDialog::Settings,
             ActiveDialog::About,
             ActiveDialog::Update,

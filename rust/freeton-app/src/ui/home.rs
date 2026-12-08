@@ -502,18 +502,32 @@ pub fn render_home_view(ui: &mut Ui, state: &mut AppState, store: &dyn Credentia
 
             let (title, ping_text, ping_color, load_text, load_color) =
                 if let Some(srv) = &state.selected_server {
+                    let is_warp = freeton_core::warp::is_warp_server(srv);
                     let c_disp = get_country_display(&srv.country);
-                    let title = format!("{c_disp} ({})", srv.name);
+                    let title = if is_warp {
+                        srv.name.clone()
+                    } else {
+                        format!("{c_disp} ({})", srv.name)
+                    };
                     let pt = match srv.ping_ms {
                         Some(ms) => format!("{ms:.0} ms"),
                         None => "-- ms".to_owned(),
                     };
                     let pc = ping_status_color(srv.ping_ms);
-                    let lt = match srv.load {
-                        Some(pct) => format!("Tải {pct:.0}%"),
-                        None => "Tải --%".to_owned(),
+                    let (lt, lc) = if is_warp {
+                        let sub = if freeton_core::warp::is_warp_plus_server(srv) {
+                            "WARP+ Anycast"
+                        } else {
+                            "Cloudflare Anycast"
+                        };
+                        (sub.to_owned(), crate::ui::globe::C_WARP_ORANGE)
+                    } else {
+                        let txt = match srv.load {
+                            Some(pct) => format!("Tải {pct:.0}%"),
+                            None => "Tải --%".to_owned(),
+                        };
+                        (txt, load_status_color(srv.load))
                     };
-                    let lc = load_status_color(srv.load);
                     (title, pt, pc, lt, lc)
                 } else {
                     (

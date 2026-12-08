@@ -33,6 +33,7 @@ use windows::Win32::Graphics::Gdi::{EnumDisplayDevicesW, DISPLAY_DEVICEW};
 use windows::Win32::System::Threading::{
     CreateMutexW, GetCurrentProcess, SetProcessWorkingSetSize,
 };
+use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, ReleaseCapture, SetCapture, VK_LBUTTON,
 };
@@ -51,6 +52,53 @@ const WINDOW_TITLE: &str = "Freeton VPN by pishun";
 const SINGLE_INSTANCE_MUTEX: windows::core::PCWSTR = w!("Local\\FreetonVPN_SingleInstance");
 const DWMWA_WINDOW_CORNER_PREFERENCE: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(33);
 const DWMWCP_ROUND: i32 = 2;
+const TARGET_MIN_EFFECTIVE_PPP: f32 = 1.15;
+
+pub(crate) fn compute_ui_zoom_factor(native_ppp: f32, work_area_h_px: Option<f32>) -> f32 {
+    let ppp = if native_ppp.is_finite() && native_ppp > 0.1 {
+        native_ppp
+    } else {
+        1.0
+    };
+    let desired = (TARGET_MIN_EFFECTIVE_PPP / ppp).clamp(1.0, TARGET_MIN_EFFECTIVE_PPP);
+    let clamped = match work_area_h_px {
+        Some(h) if h.is_finite() && h > 0.0 => {
+            let max_fit = (h * 0.90) / (WINDOW_HEIGHT * ppp);
+            desired.min(max_fit.max(1.0))
+        }
+        _ => desired,
+    };
+    (clamped * 100.0).round() / 100.0
+}
+
+fn probe_system_dpi_scale() -> f32 {
+    let dpi = unsafe { GetDpiForSystem() };
+    if dpi > 0 {
+        (dpi as f32 / 96.0).max(1.0)
+    } else {
+        1.0
+    }
+}
+
+fn probe_primary_work_area_height_px() -> Option<f32> {
+    let mut work_area = RECT::default();
+    let ok = unsafe {
+        SystemParametersInfoW(
+            SPI_GETWORKAREA,
+            0,
+            Some((&raw mut work_area).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    }
+    .is_ok();
+    if ok {
+        let h = (work_area.bottom - work_area.top) as f32;
+        if h > 0.0 {
+            return Some(h);
+        }
+    }
+    None
+}
 
 struct SingleInstanceGuard(HANDLE);
 
@@ -207,11 +255,17 @@ struct FreetonDesktopApp {
     started_at: Instant,
     last_window_visible: bool,
     last_debug_mode: bool,
+    applied_zoom: f32,
     active_drag: Option<ActiveWindowDrag>,
 }
 
 impl FreetonDesktopApp {
-    fn new(cc: &eframe::CreationContext<'_>, log_level_ctrl: Option<LogLevelController>) -> Self {
+    fn new(
+        cc: &eframe::CreationContext<'_>,
+        log_level_ctrl: Option<LogLevelController>,
+        initial_zoom: f32,
+    ) -> Self {
+        cc.egui_ctx.set_zoom_factor(initial_zoom);
         configure_fonts_and_style(&cc.egui_ctx);
 
         let store: Arc<dyn CredentialStore> = Arc::new(WindowsCredentialStore::new());
@@ -257,7 +311,28 @@ impl FreetonDesktopApp {
             started_at: Instant::now(),
             last_window_visible,
             last_debug_mode,
+            applied_zoom: initial_zoom,
             active_drag: None,
+        }
+    }
+
+    fn sync_ui_zoom(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        let native_ppp = ctx.native_pixels_per_point().unwrap_or(1.0);
+        let target_zoom = compute_ui_zoom_factor(native_ppp, probe_primary_work_area_height_px());
+        if (target_zoom - self.applied_zoom).abs() > 0.005
+            || (ctx.zoom_factor() - target_zoom).abs() > 0.005
+        {
+            self.applied_zoom = target_zoom;
+            ctx.set_zoom_factor(target_zoom);
+            let logical = egui::Vec2::new(WINDOW_WIDTH, WINDOW_HEIGHT);
+            ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(logical));
+            ctx.send_viewport_cmd(ViewportCommand::MaxInnerSize(logical));
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(logical));
+            if !self.state.user_has_custom_dragged {
+                if let Some(hwnd) = extract_hwnd(frame) {
+                    apply_win11_rounded_corners_and_position(hwnd, true);
+                }
+            }
         }
     }
 
@@ -347,6 +422,7 @@ impl FreetonDesktopApp {
     }
 
     fn pump_events_and_commands(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        self.sync_ui_zoom(ctx, frame);
         if !self.dwm_initialized {
             if let Some(hwnd) = extract_hwnd(frame) {
                 apply_win11_rounded_corners_and_position(hwnd, !self.state.user_has_custom_dragged);
@@ -759,12 +835,19 @@ fn main() {
         return;
     };
 
+    let initial_zoom = compute_ui_zoom_factor(
+        probe_system_dpi_scale(),
+        probe_primary_work_area_height_px(),
+    );
+    let init_w = (WINDOW_WIDTH * initial_zoom).ceil();
+    let init_h = (WINDOW_HEIGHT * initial_zoom).ceil();
+
     let mut viewport = ViewportBuilder::default()
         .with_title(WINDOW_TITLE)
         .with_app_id("pishun.FreetonVPN")
-        .with_inner_size([WINDOW_WIDTH, WINDOW_HEIGHT])
-        .with_min_inner_size([WINDOW_WIDTH, WINDOW_HEIGHT])
-        .with_max_inner_size([WINDOW_WIDTH, WINDOW_HEIGHT])
+        .with_inner_size([init_w, init_h])
+        .with_min_inner_size([init_w, init_h])
+        .with_max_inner_size([init_w, init_h])
         .with_decorations(false)
         .with_resizable(false)
         .with_taskbar(true);
@@ -774,7 +857,7 @@ fn main() {
     }
 
     let prefer_software = is_vm_or_remote_graphics_session();
-    info!(prefer_software, "Graphics environment probed");
+    info!(prefer_software, initial_zoom, "Graphics environment probed");
     let base_options = eframe::NativeOptions {
         viewport,
         persist_window: false,
@@ -791,7 +874,7 @@ fn main() {
         if let Err(wgpu_err) = eframe::run_native(
             WINDOW_TITLE,
             vm_wgpu_options,
-            Box::new(move |cc| Ok(Box::new(FreetonDesktopApp::new(cc, ctrl_vm)))),
+            Box::new(move |cc| Ok(Box::new(FreetonDesktopApp::new(cc, ctrl_vm, initial_zoom)))),
         ) {
             warn!(error = %wgpu_err, "VM WARP wgpu renderer failed; falling back to glow OpenGL");
             let glow_options = eframe::NativeOptions {
@@ -802,7 +885,7 @@ fn main() {
             if let Err(glow_err) = eframe::run_native(
                 WINDOW_TITLE,
                 glow_options,
-                Box::new(move |cc| Ok(Box::new(FreetonDesktopApp::new(cc, ctrl_glow)))),
+                Box::new(move |cc| Ok(Box::new(FreetonDesktopApp::new(cc, ctrl_glow, initial_zoom)))),
             ) {
                 error!(wgpu = %wgpu_err, glow = %glow_err, "all graphics backends failed");
                 show_fatal_launch_error(&format!(
@@ -821,7 +904,7 @@ fn main() {
     if let Err(glow_err) = eframe::run_native(
         WINDOW_TITLE,
         glow_options,
-        Box::new(move |cc| Ok(Box::new(FreetonDesktopApp::new(cc, ctrl_primary)))),
+        Box::new(move |cc| Ok(Box::new(FreetonDesktopApp::new(cc, ctrl_primary, initial_zoom)))),
     ) {
         warn!(error = %glow_err, "glow OpenGL renderer failed; falling back to wgpu DX12");
         let wgpu_options = eframe::NativeOptions {
@@ -833,7 +916,7 @@ fn main() {
         if let Err(wgpu_err) = eframe::run_native(
             WINDOW_TITLE,
             wgpu_options,
-            Box::new(move |cc| Ok(Box::new(FreetonDesktopApp::new(cc, ctrl_wgpu)))),
+            Box::new(move |cc| Ok(Box::new(FreetonDesktopApp::new(cc, ctrl_wgpu, initial_zoom)))),
         ) {
             warn!(error = %wgpu_err, "wgpu DX12 hardware failed; falling back to DX12 WARP");
             let warp_options = eframe::NativeOptions {
@@ -844,7 +927,9 @@ fn main() {
             if let Err(warp_err) = eframe::run_native(
                 WINDOW_TITLE,
                 warp_options,
-                Box::new(move |cc| Ok(Box::new(FreetonDesktopApp::new(cc, log_level_ctrl)))),
+                Box::new(move |cc| {
+                    Ok(Box::new(FreetonDesktopApp::new(cc, log_level_ctrl, initial_zoom)))
+                }),
             ) {
                 error!(glow = %glow_err, wgpu = %wgpu_err, warp = %warp_err, "all graphics backends failed");
                 show_fatal_launch_error(&format!(
@@ -858,8 +943,8 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{
-        adapter_selection_rank, compute_window_drag_position, idle_repaint_interval,
-        is_virtual_gpu_adapter, should_reveal_window,
+        adapter_selection_rank, compute_ui_zoom_factor, compute_window_drag_position,
+        idle_repaint_interval, is_virtual_gpu_adapter, should_reveal_window,
     };
     use eframe::wgpu;
 
@@ -877,6 +962,17 @@ mod tests {
             compute_window_drag_position(1200, 300, 1300, 320, 1250, 365),
             (1150, 345)
         );
+    }
+
+    #[test]
+    fn test_compute_ui_zoom_factor_upscales_100pct_and_clamps_small_or_hidpi_screens() {
+        // 1080p work area (~1032 px usable height) at 100% DPI -> crisp 1.15x upscale
+        assert!((compute_ui_zoom_factor(1.0, Some(1032.0)) - 1.15).abs() < 0.001);
+        // 768p laptop screen (~728 px usable height) at 100% DPI -> clamped safely to fit
+        assert!((compute_ui_zoom_factor(1.0, Some(728.0)) - 1.07).abs() < 0.001);
+        // Native HiDPI (125% / 150%) stays at 1.00x extra zoom
+        assert!((compute_ui_zoom_factor(1.25, Some(1032.0)) - 1.0).abs() < 0.001);
+        assert!((compute_ui_zoom_factor(1.5, Some(1032.0)) - 1.0).abs() < 0.001);
     }
 
     #[test]

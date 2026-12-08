@@ -434,11 +434,18 @@ fn render_server_row(
             egui::FontId::proportional(11.0),
             ping_col,
         );
-        let load_txt = match server.load {
-            Some(pct) => format!("Tải  {pct:.0}%"),
-            None => "Tải  —".to_owned(),
+        let (load_txt, load_col) = if freeton_core::warp::is_warp_server(server) {
+            (
+                format!("PoP  {}", server.city),
+                crate::ui::globe::C_WARP_ORANGE,
+            )
+        } else {
+            let txt = match server.load {
+                Some(pct) => format!("Tải  {pct:.0}%"),
+                None => "Tải  —".to_owned(),
+            };
+            (txt, load_status_color(server.load))
         };
-        let load_col = load_status_color(server.load);
         p.text(
             Pos2::new(rect.left() + 122.0, meta_y),
             egui::Align2::LEFT_TOP,

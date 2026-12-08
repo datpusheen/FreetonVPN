@@ -39,6 +39,8 @@ pub enum M3Icon {
     Download,
     Copy,
     Save,
+    Gamepad,
+    User,
 }
 
 fn rotate_offset(dx: f32, dy: f32, angle_rad: f32) -> Vec2 {
@@ -116,61 +118,79 @@ pub fn paint_m3_icon(
             );
         }
         M3Icon::Settings => {
-            p.circle_stroke(center, r * 0.30, stroke);
-            p.circle_stroke(center, r * 0.56, Stroke::new(sw * 0.85, color));
-            for i in 0..6 {
-                let a = angle_rad + (i as f32) * (PI / 3.0);
-                let inner = center + Vec2::new(a.cos(), a.sin()) * (r * 0.56);
-                let outer = center + Vec2::new(a.cos(), a.sin()) * (r * 0.80);
-                p.line_segment([inner, outer], stroke);
+            // Classic Discord-style cog: solid annular body ring with crisp round center hole
+            // and 8 short flat-topped rectangular teeth at 0°, 45°, 90°, ...
+            let r_hole = r * 0.33;
+            let r_body = r * 0.63;
+            let r_mid = (r_hole + r_body) * 0.5;
+            let ring_w = (r_body - r_hole).max(1.8);
+            p.circle_stroke(center, r_mid, Stroke::new(ring_w, color));
+
+            let r_in = r * 0.55;
+            let r_out = r * 0.86;
+            let half_w = (r * 0.135).max(0.95);
+            for i in 0..8 {
+                let a = angle_rad + (i as f32) * (PI / 4.0);
+                let dir = Vec2::new(a.cos(), a.sin());
+                let perp = Vec2::new(-a.sin(), a.cos());
+                p.add(Shape::convex_polygon(
+                    vec![
+                        center + dir * r_in - perp * half_w,
+                        center + dir * r_out - perp * half_w,
+                        center + dir * r_out + perp * half_w,
+                        center + dir * r_in + perp * half_w,
+                    ],
+                    color,
+                    Stroke::NONE,
+                ));
             }
         }
         M3Icon::Info => {
-            p.circle_stroke(center, r * 0.72, stroke);
-            p.circle_filled(pt(0.0, -0.32), (sw * 0.58).max(1.0), color);
-            p.line_segment([pt(0.0, -0.05), pt(0.0, 0.38)], stroke);
+            p.circle_stroke(center, r * 0.82, stroke);
+            p.circle_filled(pt(0.0, -0.36), (sw * 0.65).max(1.15), color);
+            p.line_segment([pt(0.0, -0.04), pt(0.0, 0.44)], stroke);
         }
         M3Icon::Logout => {
             p.add(Shape::line(
                 vec![
-                    pt(0.05, -0.58),
-                    pt(-0.56, -0.58),
-                    pt(-0.56, 0.58),
-                    pt(0.05, 0.58),
+                    pt(0.06, -0.72),
+                    pt(-0.74, -0.72),
+                    pt(-0.74, 0.72),
+                    pt(0.06, 0.72),
                 ],
                 stroke,
             ));
-            p.line_segment([pt(-0.12, 0.0), pt(0.62, 0.0)], stroke);
-            p.line_segment([pt(0.30, -0.32), pt(0.64, 0.0)], stroke);
-            p.line_segment([pt(0.30, 0.32), pt(0.64, 0.0)], stroke);
+            p.line_segment([pt(-0.22, 0.0), pt(0.76, 0.0)], stroke);
+            p.line_segment([pt(0.36, -0.38), pt(0.78, 0.0)], stroke);
+            p.line_segment([pt(0.36, 0.38), pt(0.78, 0.0)], stroke);
         }
         M3Icon::Login => {
             p.add(Shape::line(
                 vec![
-                    pt(-0.05, -0.58),
-                    pt(0.56, -0.58),
-                    pt(0.56, 0.58),
-                    pt(-0.05, 0.58),
+                    pt(-0.06, -0.72),
+                    pt(0.74, -0.72),
+                    pt(0.74, 0.72),
+                    pt(-0.06, 0.72),
                 ],
                 stroke,
             ));
-            p.line_segment([pt(-0.64, 0.0), pt(0.18, 0.0)], stroke);
-            p.line_segment([pt(-0.12, -0.32), pt(0.20, 0.0)], stroke);
-            p.line_segment([pt(-0.12, 0.32), pt(0.20, 0.0)], stroke);
+            p.line_segment([pt(-0.76, 0.0), pt(0.28, 0.0)], stroke);
+            p.line_segment([pt(-0.12, -0.38), pt(0.30, 0.0)], stroke);
+            p.line_segment([pt(-0.12, 0.38), pt(0.30, 0.0)], stroke);
         }
         M3Icon::Export => {
             p.add(Shape::line(
                 vec![
-                    pt(-0.56, 0.14),
-                    pt(-0.56, 0.58),
-                    pt(0.56, 0.58),
-                    pt(0.56, 0.14),
+                    pt(-0.74, 0.16),
+                    pt(-0.74, 0.72),
+                    pt(0.74, 0.72),
+                    pt(0.74, 0.16),
                 ],
                 stroke,
             ));
-            p.line_segment([pt(0.0, -0.56), pt(0.0, 0.24)], stroke);
-            p.line_segment([pt(-0.30, -0.22), pt(0.0, -0.56)], stroke);
-            p.line_segment([pt(0.30, -0.22), pt(0.0, -0.56)], stroke);
+            p.line_segment([pt(0.0, -0.72), pt(0.0, 0.28)], stroke);
+            p.line_segment([pt(-0.38, -0.32), pt(0.0, -0.74)], stroke);
+            p.line_segment([pt(0.38, -0.32), pt(0.0, -0.74)], stroke);
         }
         M3Icon::Warning => {
             p.add(Shape::closed_line(
@@ -312,6 +332,62 @@ pub fn paint_m3_icon(
             ));
             let inner = Rect::from_min_max(pt(-0.34, 0.08), pt(0.34, 0.56));
             p.rect_stroke(inner, CornerRadius::same(1), stroke, StrokeKind::Inside);
+        }
+        M3Icon::Gamepad => {
+            // Smooth 20-vertex ergonomic game controller silhouette spanning [-0.95..0.95] x [-0.52..0.60]
+            let g_sw = (size * 0.082).clamp(1.35, 1.85);
+            let g_stroke = Stroke::new(g_sw, color);
+            p.add(Shape::closed_line(
+                vec![
+                    pt(-0.46, -0.52),
+                    pt(0.46, -0.52),
+                    pt(0.66, -0.50),
+                    pt(0.80, -0.34),
+                    pt(0.90, -0.06),
+                    pt(0.95, 0.28),
+                    pt(0.90, 0.50),
+                    pt(0.74, 0.60),
+                    pt(0.56, 0.52),
+                    pt(0.38, 0.28),
+                    pt(0.26, 0.22),
+                    pt(-0.26, 0.22),
+                    pt(-0.38, 0.28),
+                    pt(-0.56, 0.52),
+                    pt(-0.74, 0.60),
+                    pt(-0.90, 0.50),
+                    pt(-0.95, 0.28),
+                    pt(-0.90, -0.06),
+                    pt(-0.80, -0.34),
+                    pt(-0.66, -0.50),
+                ],
+                g_stroke,
+            ));
+            // Left D-pad cross
+            let dpad_stroke = Stroke::new((g_sw * 0.92).max(1.25), color);
+            p.line_segment([pt(-0.60, -0.15), pt(-0.24, -0.15)], dpad_stroke);
+            p.line_segment([pt(-0.42, -0.33), pt(-0.42, 0.03)], dpad_stroke);
+            // Right staggered action dots
+            let btn_r = (g_sw * 0.72).clamp(1.05, 1.45);
+            p.circle_filled(pt(0.30, -0.24), btn_r, color);
+            p.circle_filled(pt(0.52, -0.04), btn_r, color);
+        }
+        M3Icon::User => {
+            // Crisp user silhouette: head circle + curved shoulders
+            let u_sw = (size * 0.095).clamp(1.35, 1.9);
+            let u_stroke = Stroke::new(u_sw, color);
+            p.circle_stroke(pt(0.0, -0.34), r * 0.32, u_stroke);
+            p.add(Shape::line(
+                vec![
+                    pt(-0.62, 0.58),
+                    pt(-0.56, 0.34),
+                    pt(-0.34, 0.18),
+                    pt(0.0, 0.13),
+                    pt(0.34, 0.18),
+                    pt(0.56, 0.34),
+                    pt(0.62, 0.58),
+                ],
+                u_stroke,
+            ));
         }
     }
 }
@@ -742,6 +818,63 @@ pub fn m3_disabled_button(ui: &mut Ui, text: &str, width: Option<f32>, height: f
     response
 }
 
+/// Material 3 linear progress bar with smooth eased fill interpolation and traveling shimmer.
+#[allow(clippy::too_many_arguments)]
+pub fn m3_progress_bar(
+    ui: &mut Ui,
+    anim_id: egui::Id,
+    target_frac: f32,
+    height: f32,
+    track_color: Color32,
+    fill_color: Color32,
+    active: bool,
+    animations_enabled: bool,
+    window_visible: bool,
+) {
+    let ctx = ui.ctx().clone();
+    let width = ui.available_width().max(40.0);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+    let p = ui.painter();
+    let cr = CornerRadius::same((height * 0.5).ceil().clamp(2.0, 8.0) as u8);
+    p.rect_filled(rect, cr, track_color);
+
+    let clamped_target = target_frac.clamp(0.0, 1.0);
+    let anim_frac = ctx.animate_value_with_time(
+        anim_id,
+        clamped_target,
+        if animations_enabled { 0.22 } else { 0.0 },
+    );
+    if window_visible && (anim_frac - clamped_target).abs() > 0.005 {
+        ctx.request_repaint();
+    }
+
+    if anim_frac > 0.0 {
+        let fill_w = (rect.width() * anim_frac).max(height);
+        let fill_rect = Rect::from_min_size(rect.min, Vec2::new(fill_w, rect.height()));
+        p.rect_filled(fill_rect, cr, fill_color);
+
+        // Subtle traveling shimmer highlight matching the main menu loading bar.
+        if animations_enabled && active && fill_w > 12.0 {
+            let time = ctx.input(|i| i.time) as f32;
+            let cycle = (time * 1.15).fract();
+            let shimmer_w = (fill_w * 0.30).clamp(10.0, 48.0);
+            let x = fill_rect.left() - shimmer_w + (fill_w + shimmer_w) * cycle;
+            let clipped_min_x = x.max(fill_rect.left());
+            let clipped_max_x = (x + shimmer_w).min(fill_rect.right());
+            if clipped_max_x > clipped_min_x {
+                let shimmer_rect = Rect::from_min_max(
+                    Pos2::new(clipped_min_x, fill_rect.top()),
+                    Pos2::new(clipped_max_x, fill_rect.bottom()),
+                );
+                p.rect_filled(shimmer_rect, cr, Color32::from_white_alpha(64));
+            }
+            if window_visible {
+                ctx.request_repaint();
+            }
+        }
+    }
+}
+
 /// Circular borderless Material 3 icon button with hover/press state layer and ripple.
 #[allow(clippy::too_many_arguments)]
 pub fn m3_icon_button(
@@ -796,7 +929,12 @@ pub fn m3_icon_button(
             hover_overlay,
             animations_enabled,
         );
-        paint_m3_icon(p, center, size * 0.48, icon, fg, spin_angle);
+        let icon_scale = match icon {
+            M3Icon::Gamepad => 0.68,
+            M3Icon::User => 0.56,
+            _ => 0.48,
+        };
+        paint_m3_icon(p, center, size * icon_scale, icon, fg, spin_angle);
     }
 
     response
@@ -815,15 +953,16 @@ pub fn m3_tonal_button(
     state_overlay: Color32,
     animations_enabled: bool,
 ) -> Response {
-    let font_size = if width.is_some_and(|w| w < 90.0) {
-        11.0
-    } else {
-        11.8
-    };
+    let is_narrow = width.is_some_and(|w| w < 90.0);
+    let font_size = if is_narrow { 11.0 } else { 11.8 };
     let pad_x = if icon.is_some() { 11.0 } else { 13.0 };
-    let icon_sz = if icon.is_some() { 13.0 } else { 0.0 };
+    let icon_sz = if icon.is_some() {
+        if is_narrow { 14.5 } else { 16.5 }
+    } else {
+        0.0
+    };
     let icon_gap = if icon.is_some() && !text.is_empty() {
-        5.0
+        if is_narrow { 4.5 } else { 6.0 }
     } else {
         0.0
     };
@@ -864,7 +1003,7 @@ pub fn m3_tonal_button(
         let total_content_w = icon_sz + icon_gap + galley.size().x;
         let start_x = rect.center().x - total_content_w * 0.5;
         if let Some(ic) = icon {
-            let ic_center = Pos2::new(start_x + icon_sz * 0.5, rect.center().y);
+            let ic_center = Pos2::new((start_x + icon_sz * 0.5).round(), rect.center().y.round());
             paint_m3_icon(p, ic_center, icon_sz, ic, fg_now, 0.0);
         }
         if !text.is_empty() {

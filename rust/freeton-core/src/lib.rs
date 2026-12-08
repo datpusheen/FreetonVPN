@@ -1,9 +1,11 @@
 pub mod api;
+pub mod game_mode;
 pub mod logging;
 pub mod ping;
 pub mod srp;
 pub mod storage;
 pub mod updater;
+pub mod warp;
 pub mod wg;
 
 /// Application version string for Freeton VPN.

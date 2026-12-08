@@ -1609,6 +1609,7 @@ mod tests {
             dns: "10.2.0.1, 1.1.1.1".to_owned(),
             port: 51820,
             allowed_ips: "0.0.0.0/0".to_owned(),
+            mtu: freeton_core::wg::DEFAULT_WG_MTU,
         }
     }
 

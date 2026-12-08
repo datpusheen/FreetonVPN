@@ -233,11 +233,11 @@ pub fn palette(ctx: &egui::Context) -> M3Palette {
 
 /// Returns the dark-mode font alpha transfer curve tuned for the current monitor DPI.
 ///
-/// At 100% scale (`pixels_per_point <= 1.05`), `TwoCoverageMinusCoverageSq` over-thickens
-/// anti-aliased fringes on small grayscale glyphs, making text look slightly blurry.
-/// `Gamma(0.78)` tightens glyph contrast on 96-DPI monitors while leaving HiDPI (`>= 125%`) untouched.
+/// At 100% scale and our 1.15x low-DPI upscale (`pixels_per_point <= 1.20`), `TwoCoverageMinusCoverageSq`
+/// over-thickens anti-aliased fringes on small grayscale glyphs, making text look slightly blurry.
+/// `Gamma(0.78)` tightens glyph contrast while leaving native HiDPI (`>= 125%`) untouched.
 pub fn font_transfer_for_dpi(pixels_per_point: f32) -> egui::epaint::FontColorTransferFunction {
-    if pixels_per_point <= 1.05 {
+    if pixels_per_point <= 1.20 {
         egui::epaint::FontColorTransferFunction::Gamma(0.78)
     } else {
         egui::epaint::FontColorTransferFunction::DARK_MODE_DEFAULT
@@ -246,7 +246,7 @@ pub fn font_transfer_for_dpi(pixels_per_point: f32) -> egui::epaint::FontColorTr
 
 /// Returns the vector-shape AA feather width in physical pixels for the current monitor DPI.
 pub fn feathering_size_for_dpi(pixels_per_point: f32) -> f32 {
-    if pixels_per_point <= 1.05 {
+    if pixels_per_point <= 1.20 {
         0.75
     } else {
         1.0
@@ -256,7 +256,7 @@ pub fn feathering_size_for_dpi(pixels_per_point: f32) -> f32 {
 /// Synchronizes `egui::Visuals` and DPI-dependent text/shape sharpness options with `pal`.
 pub fn apply_palette_to_visuals(ctx: &egui::Context, pal: &M3Palette) {
     let ppp = ctx.pixels_per_point();
-    let is_low_dpi = ppp <= 1.05;
+    let is_low_dpi = ppp <= 1.20;
     let prev = ctx.data(|d| d.get_temp::<(M3Palette, bool)>(applied_visuals_palette_id()));
     if prev == Some((*pal, is_low_dpi)) {
         return;
@@ -415,6 +415,10 @@ mod tests {
             egui::epaint::FontColorTransferFunction::Gamma(0.78)
         );
         assert_eq!(
+            font_transfer_for_dpi(1.15),
+            egui::epaint::FontColorTransferFunction::Gamma(0.78)
+        );
+        assert_eq!(
             font_transfer_for_dpi(1.25),
             egui::epaint::FontColorTransferFunction::DARK_MODE_DEFAULT
         );
@@ -423,6 +427,7 @@ mod tests {
             egui::epaint::FontColorTransferFunction::DARK_MODE_DEFAULT
         );
         assert_eq!(feathering_size_for_dpi(1.0), 0.75);
+        assert_eq!(feathering_size_for_dpi(1.15), 0.75);
         assert_eq!(feathering_size_for_dpi(1.25), 1.0);
         assert_eq!(feathering_size_for_dpi(1.5), 1.0);
 

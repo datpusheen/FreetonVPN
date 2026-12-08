@@ -10,8 +10,21 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use freeton_core::api::{
     ApiError, HumanVerificationChallenge, HumanVerificationToken, LoginOutcome, ProtonClient,
-    ServerNode, UserLocation,
+    ServerNode, UserLocation, WG_KEY_REFRESH_WINDOW_SECS,
 };
+use freeton_core::game_mode::{
+    default_region_for_location, find_game_profile, find_game_server, run_game_benchmark,
+    sort_node_results, DirectProbeResult, GameBenchmarkProgress, GameRegionGroup,
+    NodeGameProbeResult, GAME_MAX_CANDIDATES,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GameModeStep {
+    #[default]
+    SelectGame,
+    SelectServer,
+    Benchmark,
+}
 use freeton_core::logging::{
     app_log_dir, build_realtime_log_viewer_script, clean_display_path,
     encode_powershell_encoded_command, service_log_dir, APP_LOG_FILE_NAME, SERVICE_LOG_FILE_NAME,
@@ -29,10 +42,16 @@ use freeton_core::updater::{
     fetch_update_info, is_newer_version, validate_manifest_url, UpdateAction, UpdateError,
     UpdateInfo,
 };
+use freeton_core::warp::{
+    delete_warp_profile, is_warp_server, load_warp_profile, parse_warp_conf,
+    probe_warp_pop_and_ping, register_warp_profile, resolve_warp_endpoint, save_warp_profile,
+    WarpProfile,
+};
 use freeton_core::wg::{
-    compute_allowed_ips, validate_address_list, validate_and_build_conf, validate_dns_list,
-    validate_excluded_ips_list, validate_port_str, validate_wg_key, ActiveTunnelInfo,
-    ServiceRequest, ServiceResponse, TunnelHealthState, DEFAULT_TUNNEL_NAME, SERVICE_PIPE_NAME,
+    compute_allowed_ips, validate_address_list, validate_and_build_conf,
+    validate_and_build_warp_conf, validate_dns_list, validate_excluded_ips_list, validate_port_str,
+    validate_wg_key, ActiveTunnelInfo, ServiceRequest, ServiceResponse, TunnelHealthState,
+    DEFAULT_TUNNEL_NAME, SERVICE_PIPE_NAME,
 };
 use freeton_core::{APP_NAME, APP_VERSION};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
@@ -90,6 +109,7 @@ pub enum AppView {
     Srp,
     Home,
     Drawer,
+    GameMode,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,6 +121,7 @@ pub enum ViewDirection {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActiveDialog {
     None,
+    Accounts,
     Settings,
     About,
     Update,
@@ -746,6 +767,23 @@ pub enum UiCommand {
     SaveClientConfig {
         config: ClientConfig,
     },
+    StartGameBenchmark {
+        generation: u64,
+        auth_generation: u64,
+        game_id: String,
+        server_id: String,
+        candidates: Vec<ServerNode>,
+        user_location: Option<(f64, f64)>,
+    },
+    CancelGameBenchmark {
+        generation: u64,
+    },
+    RegisterWarpAuto,
+    PickAndImportWarpConf,
+    DeleteWarpProfile,
+    RefreshWarpOnly {
+        profile: WarpProfile,
+    },
     ShutdownOnExit,
 }
 
@@ -899,6 +937,43 @@ pub enum WorkerEvent {
         friendly_msg: String,
         detail: String,
     },
+    GameBenchmarkProgress {
+        generation: u64,
+        auth_generation: u64,
+        status_text: String,
+        done: usize,
+        total: usize,
+    },
+    GameBenchmarkDirectResult {
+        generation: u64,
+        auth_generation: u64,
+        direct: DirectProbeResult,
+    },
+    GameBenchmarkNodeResult {
+        generation: u64,
+        auth_generation: u64,
+        result: NodeGameProbeResult,
+        done: usize,
+        total: usize,
+    },
+    GameBenchmarkFinished {
+        generation: u64,
+        auth_generation: u64,
+        error: Option<String>,
+    },
+    WarpOperationSucceeded {
+        profile: WarpProfile,
+        notice: String,
+    },
+    WarpOperationFailed {
+        message: String,
+    },
+    WarpProfileUpdated {
+        profile: WarpProfile,
+        stop_scanning: bool,
+    },
+    WarpDeleted,
+    WarpImportCancelled,
     ExitReady {
         error: Option<String>,
     },
@@ -1004,6 +1079,25 @@ pub struct AppState {
     pub window_drag_active: bool,
     pub user_has_custom_dragged: bool,
     pub drawer_scroll_to_top: bool,
+    pub game_mode_step: GameModeStep,
+    pub game_mode_search_query: String,
+    pub game_mode_region_filter: Option<GameRegionGroup>,
+    pub game_mode_step_dir: ViewDirection,
+    pub game_mode_step_transition_started: Option<Instant>,
+    pub game_mode_game_id: String,
+    pub game_mode_server_id: String,
+    pub game_mode_scanning: bool,
+    pub game_mode_status_text: String,
+    pub game_mode_progress_done: usize,
+    pub game_mode_progress_total: usize,
+    pub game_mode_direct: Option<DirectProbeResult>,
+    pub game_mode_results: Vec<NodeGameProbeResult>,
+    pub game_mode_error: Option<String>,
+    pub game_mode_generation: u64,
+    pub game_mode_pending_scan_after_disconnect: bool,
+    pub warp_profile: Option<WarpProfile>,
+    pub warp_busy: bool,
+    pub warp_status_msg: Option<StatusNotice>,
     pub globe: crate::ui::globe::GlobeState,
     pub user_location: UserLocation,
     pub cached_windows_accent: Option<(u8, u8, u8)>,
@@ -1028,6 +1122,8 @@ impl AppState {
             raw_payload,
             cached_servers,
         );
+        let initial_warp = load_warp_profile(store).ok().flatten();
+        state.apply_initial_warp_profile(initial_warp);
         let startup_enabled = StartupManager::is_enabled();
         state.startup_enabled = startup_enabled;
         state.settings_draft.startup_enabled = startup_enabled;
@@ -1045,6 +1141,12 @@ impl AppState {
         let initial_auth_generation = u64::from(is_logged_in);
         let auth_generation_shared = Arc::new(AtomicU64::new(initial_auth_generation));
         let settings_draft = SettingsDraft::from_config(&client_config, false);
+        let user_location =
+            resolve_offline_user_location(read_windows_geo_country_code().as_deref());
+        let default_game_region = default_region_for_location(
+            user_location.country.as_deref(),
+            Some((user_location.lat as f64, user_location.lon as f64)),
+        );
         let mut state = Self {
             current_view: if is_logged_in {
                 AppView::Home
@@ -1111,10 +1213,27 @@ impl AppState {
             window_drag_active: false,
             user_has_custom_dragged: false,
             drawer_scroll_to_top: false,
+            game_mode_step: GameModeStep::SelectGame,
+            game_mode_search_query: String::new(),
+            game_mode_region_filter: Some(default_game_region),
+            game_mode_step_dir: ViewDirection::Forward,
+            game_mode_step_transition_started: None,
+            game_mode_game_id: "valorant".to_owned(),
+            game_mode_server_id: "ap-hongkong".to_owned(),
+            game_mode_scanning: false,
+            game_mode_status_text: String::new(),
+            game_mode_progress_done: 0,
+            game_mode_progress_total: 0,
+            game_mode_direct: None,
+            game_mode_results: Vec::new(),
+            game_mode_error: None,
+            game_mode_generation: 0,
+            game_mode_pending_scan_after_disconnect: false,
+            warp_profile: None,
+            warp_busy: false,
+            warp_status_msg: None,
             globe: crate::ui::globe::GlobeState::default(),
-            user_location: resolve_offline_user_location(
-                read_windows_geo_country_code().as_deref(),
-            ),
+            user_location,
             cached_windows_accent: read_windows_accent_color(),
             auth_generation_shared,
             last_status_poll: now,
@@ -1225,8 +1344,87 @@ impl AppState {
         self.switch_view(AppView::Srp, ViewDirection::Forward);
     }
 
+    pub fn has_any_provider(&self) -> bool {
+        self.is_logged_in || self.warp_profile.is_some()
+    }
+
+    pub fn apply_initial_warp_profile(&mut self, profile: Option<WarpProfile>) {
+        self.warp_profile = profile;
+        self.sync_warp_node_into_server_list();
+        if !self.is_logged_in && self.warp_profile.is_some() {
+            self.current_view = AppView::Home;
+            if self.selected_server.is_none() {
+                self.pick_best_server_as_selected();
+            }
+        }
+    }
+
+    pub fn sync_warp_node_into_server_list(&mut self) {
+        self.all_free_servers.retain(|s| !is_warp_server(s));
+        if let Some(wp) = &self.warp_profile {
+            let node = wp.to_server_node();
+            let was_warp_selected = self.selected_server.as_ref().is_some_and(is_warp_server);
+            self.all_free_servers.push(node.clone());
+            if was_warp_selected || self.selected_server.is_none() {
+                self.selected_server = Some(node);
+            }
+        } else if self.selected_server.as_ref().is_some_and(is_warp_server) {
+            self.selected_server = None;
+            self.pick_best_server_as_selected();
+        }
+    }
+
+    pub fn open_accounts_dialog(&mut self) {
+        info!("Opened Accounts / VPN providers dialog");
+        self.warp_status_msg = None;
+        self.return_dialog = None;
+        self.active_dialog = ActiveDialog::Accounts;
+        self.window_visible = true;
+    }
+
+    pub fn activate_warp_auto(&mut self) {
+        if self.warp_busy || self.closing {
+            return;
+        }
+        self.warp_busy = true;
+        self.warp_status_msg = Some(StatusNotice {
+            text: "Đang tạo khóa & đăng ký Cloudflare WARP...".to_owned(),
+            level: NoticeLevel::Warning,
+        });
+        self.pending_commands.push(UiCommand::RegisterWarpAuto);
+    }
+
+    pub fn pick_and_import_warp_conf(&mut self) {
+        if self.warp_busy || self.closing {
+            return;
+        }
+        self.warp_busy = true;
+        self.warp_status_msg = Some(StatusNotice {
+            text: "Đang chờ chọn file cấu hình WARP (.conf)...".to_owned(),
+            level: NoticeLevel::Info,
+        });
+        self.pending_commands.push(UiCommand::PickAndImportWarpConf);
+    }
+
+    pub fn delete_warp_profile(&mut self) {
+        if self.warp_busy || self.closing {
+            return;
+        }
+        if self.tunnel_running
+            && self.connected_server.as_ref().is_some_and(is_warp_server)
+        {
+            self.warp_status_msg = Some(StatusNotice {
+                text: "Hãy ngắt kết nối Cloudflare WARP trước khi xóa.".to_owned(),
+                level: NoticeLevel::Warning,
+            });
+            return;
+        }
+        self.warp_busy = true;
+        self.pending_commands.push(UiCommand::DeleteWarpProfile);
+    }
+
     pub fn show_home_view(&mut self) {
-        if !self.is_logged_in {
+        if !self.has_any_provider() {
             self.show_login_view();
             return;
         }
@@ -1234,13 +1432,228 @@ impl AppState {
     }
 
     pub fn show_drawer_view(&mut self) {
-        if !self.is_logged_in {
+        if !self.has_any_provider() {
             self.show_login_view();
             return;
         }
         debug!(server_count = self.all_free_servers.len(), "Opened server list drawer");
         self.drawer_scroll_to_top = true;
         self.switch_view(AppView::Drawer, ViewDirection::Forward);
+    }
+
+    pub fn show_game_mode_view(&mut self) {
+        if !self.has_any_provider() {
+            self.show_login_view();
+            return;
+        }
+        if !self.game_mode_scanning
+            && self.game_mode_direct.is_none()
+            && self.game_mode_results.is_empty()
+        {
+            self.game_mode_step = GameModeStep::SelectGame;
+            self.game_mode_step_transition_started = None;
+        }
+        self.switch_view(AppView::GameMode, ViewDirection::Forward);
+    }
+
+    pub fn switch_game_mode_step(&mut self, next: GameModeStep, dir: ViewDirection) {
+        if self.game_mode_step == next {
+            return;
+        }
+        self.game_mode_step = next;
+        self.game_mode_step_dir = dir;
+        self.game_mode_step_transition_started = if self.client_config.animations_enabled {
+            Some(Instant::now())
+        } else {
+            None
+        };
+    }
+
+    pub fn game_mode_step_transition_progress(&self, now: Instant) -> Option<f32> {
+        let started = self.game_mode_step_transition_started?;
+        if !self.client_config.animations_enabled {
+            return None;
+        }
+        let elapsed = now.saturating_duration_since(started).as_secs_f32();
+        let t = (elapsed / 0.22).clamp(0.0, 1.0);
+        if t >= 1.0 {
+            None
+        } else {
+            Some(t)
+        }
+    }
+
+    pub fn default_game_mode_region(&self) -> GameRegionGroup {
+        default_region_for_location(
+            self.user_location.country.as_deref(),
+            Some((self.user_location.lat as f64, self.user_location.lon as f64)),
+        )
+    }
+
+    pub fn select_game_mode_game(&mut self, game_id: &str) {
+        if self.game_mode_scanning {
+            return;
+        }
+        let Some(profile) = find_game_profile(game_id) else {
+            return;
+        };
+        if self.game_mode_game_id != profile.id {
+            let default_server = profile
+                .servers
+                .first()
+                .map(|s| s.id.to_owned())
+                .unwrap_or_default();
+            self.set_game_mode_selection(profile.id.to_owned(), default_server);
+        }
+        let preferred = self.default_game_mode_region();
+        self.game_mode_region_filter = if profile.servers.iter().any(|s| s.region == preferred) {
+            Some(preferred)
+        } else {
+            None
+        };
+        self.switch_game_mode_step(GameModeStep::SelectServer, ViewDirection::Forward);
+    }
+
+    pub fn select_game_mode_server_and_start(&mut self, server_id: &str) {
+        if self.game_mode_scanning {
+            return;
+        }
+        let game_id = self.game_mode_game_id.clone();
+        if find_game_server(&game_id, server_id).is_none() {
+            return;
+        }
+        self.set_game_mode_selection(game_id, server_id.to_owned());
+        self.switch_game_mode_step(GameModeStep::Benchmark, ViewDirection::Forward);
+        if !self.tunnel_running && !self.is_connecting_vpn {
+            self.start_game_benchmark();
+        }
+    }
+
+    pub fn game_mode_go_back(&mut self) {
+        match self.game_mode_step {
+            GameModeStep::SelectGame => {
+                self.game_mode_search_query.clear();
+                self.show_home_view();
+            }
+            GameModeStep::SelectServer => {
+                self.switch_game_mode_step(GameModeStep::SelectGame, ViewDirection::Backward);
+            }
+            GameModeStep::Benchmark => {
+                if self.game_mode_scanning {
+                    self.cancel_game_benchmark();
+                }
+                self.switch_game_mode_step(GameModeStep::SelectServer, ViewDirection::Backward);
+            }
+        }
+    }
+
+    pub fn set_game_mode_selection(&mut self, game_id: String, server_id: String) {
+        if self.game_mode_scanning {
+            return;
+        }
+        if self.game_mode_game_id != game_id || self.game_mode_server_id != server_id {
+            self.game_mode_game_id = game_id;
+            self.game_mode_server_id = server_id;
+            self.game_mode_direct = None;
+            self.game_mode_results.clear();
+            self.game_mode_error = None;
+            self.game_mode_status_text.clear();
+            self.game_mode_progress_done = 0;
+            self.game_mode_progress_total = 0;
+        }
+    }
+
+    pub fn start_game_benchmark(&mut self) {
+        if !self.has_any_provider() {
+            self.show_login_view();
+            return;
+        }
+        if self.closing || self.game_mode_scanning {
+            return;
+        }
+        if self.all_free_servers.is_empty() {
+            self.start_scan();
+            return;
+        }
+        if self.tunnel_running || self.is_connecting_vpn {
+            return;
+        }
+
+        if find_game_server(&self.game_mode_game_id, &self.game_mode_server_id).is_none() {
+            self.game_mode_error = Some("Không tìm thấy cụm server game đã chọn.".to_owned());
+            return;
+        }
+        let usable_servers: Vec<ServerNode> = self
+            .all_free_servers
+            .iter()
+            .filter(|s| !s.entry_ip.trim().is_empty() && !s.x25519_public_key.trim().is_empty())
+            .cloned()
+            .collect();
+        if usable_servers.is_empty() {
+            self.game_mode_error = Some(
+                "Không tìm thấy node WireGuard khả dụng trong danh sách máy chủ.".to_owned(),
+            );
+            return;
+        }
+        let user_coords = Some((self.user_location.lat as f64, self.user_location.lon as f64));
+        let est_total = usable_servers.len().min(GAME_MAX_CANDIDATES);
+
+        self.game_mode_generation = self.game_mode_generation.saturating_add(1);
+        let generation = self.game_mode_generation;
+        self.game_mode_pending_scan_after_disconnect = false;
+        self.game_mode_scanning = true;
+        self.game_mode_direct = None;
+        self.game_mode_results.clear();
+        self.game_mode_error = None;
+        self.game_mode_progress_done = 0;
+        self.game_mode_progress_total = est_total;
+        self.game_mode_status_text = "Đang chuẩn bị đo ping Game Mode...".to_owned();
+
+        info!(
+            generation,
+            game = %self.game_mode_game_id,
+            server = %self.game_mode_server_id,
+            pool_size = usable_servers.len(),
+            "Starting Game Mode benchmark"
+        );
+        self.pending_commands.push(UiCommand::StartGameBenchmark {
+            generation,
+            auth_generation: self.auth_generation,
+            game_id: self.game_mode_game_id.clone(),
+            server_id: self.game_mode_server_id.clone(),
+            candidates: usable_servers,
+            user_location: user_coords,
+        });
+    }
+
+    pub fn disconnect_and_start_game_benchmark(&mut self) {
+        if !self.has_any_provider()
+            || self.closing
+            || self.is_connecting_vpn
+            || self.is_disconnecting_vpn
+        {
+            return;
+        }
+        if !self.tunnel_running {
+            self.start_game_benchmark();
+            return;
+        }
+        self.game_mode_pending_scan_after_disconnect = true;
+        self.disconnect_vpn();
+    }
+
+    pub fn cancel_game_benchmark(&mut self) {
+        self.game_mode_pending_scan_after_disconnect = false;
+        if !self.game_mode_scanning {
+            return;
+        }
+        let cancelled_gen = self.game_mode_generation;
+        self.game_mode_generation = self.game_mode_generation.saturating_add(1);
+        self.game_mode_scanning = false;
+        self.game_mode_status_text = "Đã dừng đo ping.".to_owned();
+        self.pending_commands.push(UiCommand::CancelGameBenchmark {
+            generation: cancelled_gen,
+        });
     }
 
     pub fn open_settings_dialog(&mut self) {
@@ -1683,11 +2096,18 @@ impl AppState {
     }
 
     pub fn start_scan(&mut self) {
-        if !self.is_logged_in {
-            self.show_login_view();
+        if self.is_scanning || self.is_connecting_vpn || self.closing {
             return;
         }
-        if self.is_scanning || self.is_connecting_vpn || self.closing {
+        if !self.is_logged_in {
+            if let Some(wp) = self.warp_profile.clone() {
+                self.is_scanning = true;
+                self.show_loading_status("● Đang kiểm tra PoP & ping Cloudflare WARP...", 0.3);
+                self.pending_commands
+                    .push(UiCommand::RefreshWarpOnly { profile: wp });
+            } else {
+                self.show_login_view();
+            }
             return;
         }
         self.is_scanning = true;
@@ -1719,7 +2139,7 @@ impl AppState {
             self.disconnect_vpn();
             return;
         }
-        if !self.is_logged_in {
+        if !self.has_any_provider() {
             self.show_login_view();
             return;
         }
@@ -1746,6 +2166,7 @@ impl AppState {
             return;
         }
 
+        self.cancel_game_benchmark();
         self.is_connecting_vpn = true;
         self.is_disconnecting_vpn = false;
         self.connection_generation = self.connection_generation.saturating_add(1);
@@ -1804,6 +2225,16 @@ impl AppState {
         srp_notice: Option<StatusNotice>,
         toast: StatusNotice,
     ) {
+        self.cancel_game_benchmark();
+        self.game_mode_step = GameModeStep::SelectGame;
+        self.game_mode_region_filter = Some(self.default_game_mode_region());
+        self.game_mode_step_transition_started = None;
+        self.game_mode_direct = None;
+        self.game_mode_results.clear();
+        self.game_mode_error = None;
+        self.game_mode_status_text.clear();
+        self.game_mode_progress_done = 0;
+        self.game_mode_progress_total = 0;
         self.bump_auth_generation();
         self.connection_generation = self.connection_generation.saturating_add(1);
         self.is_scanning = false;
@@ -1831,10 +2262,16 @@ impl AppState {
             resolve_offline_user_location(read_windows_geo_country_code().as_deref());
         self.active_dialog = ActiveDialog::None;
         self.info_toast = Some(toast);
-        self.show_login_view();
+        if self.warp_profile.is_some() {
+            self.sync_warp_node_into_server_list();
+            self.switch_view(AppView::Home, ViewDirection::Backward);
+        } else {
+            self.show_login_view();
+        }
     }
 
     pub fn request_logout(&mut self, store: &dyn CredentialStore) {
+        self.cancel_game_benchmark();
         if self.active_dialog == ActiveDialog::LogoutConfirm {
             self.active_dialog = ActiveDialog::None;
         }
@@ -1874,6 +2311,7 @@ impl AppState {
         if self.closing {
             return;
         }
+        self.cancel_game_benchmark();
         if matches!(
             self.update_phase,
             UpdateDialogPhase::Downloading { .. } | UpdateDialogPhase::Verifying
@@ -2156,6 +2594,7 @@ impl AppState {
                 }
                 self.raw_payload = raw_payload;
                 self.all_free_servers = servers;
+                self.sync_warp_node_into_server_list();
                 self.is_scanning = false;
 
                 let preserve_selection = self.selected_server.is_some()
@@ -2238,6 +2677,7 @@ impl AppState {
                     return;
                 }
                 debug!(%detail, "Proton refresh token expired/revoked; auto-logging out");
+                self.cancel_game_benchmark();
                 self.is_connecting_vpn = false;
                 self.is_scanning = false;
                 self.settings_key_fetching = false;
@@ -2489,6 +2929,10 @@ impl AppState {
                 self.live_public_ip = None;
                 self.service_health = ServiceHealthStatus::Healthy;
                 self.hide_loading_with_delay("● Đã ngắt kết nối an toàn.");
+                if self.game_mode_pending_scan_after_disconnect && !self.logout_after_disconnect {
+                    self.game_mode_pending_scan_after_disconnect = false;
+                    self.start_game_benchmark();
+                }
             }
             WorkerEvent::DisconnectFailed {
                 generation,
@@ -2501,6 +2945,7 @@ impl AppState {
                 self.is_connecting_vpn = false;
                 self.is_disconnecting_vpn = false;
                 self.logout_after_disconnect = false;
+                self.game_mode_pending_scan_after_disconnect = false;
                 self.hide_loading_with_delay("● Chưa ngắt được VPN.");
                 self.request_status_refresh();
                 self.error_modal = Some(AppErrorInfo {
@@ -2750,6 +3195,135 @@ impl AppState {
                     self.exit_ready = true;
                 }
             }
+            WorkerEvent::GameBenchmarkProgress {
+                generation,
+                auth_generation,
+                status_text,
+                done,
+                total,
+            } => {
+                if generation != self.game_mode_generation
+                    || auth_generation != self.auth_generation
+                    || !self.has_any_provider()
+                    || self.closing
+                {
+                    return;
+                }
+                self.game_mode_status_text = status_text;
+                self.game_mode_progress_done = done;
+                self.game_mode_progress_total = total;
+            }
+            WorkerEvent::GameBenchmarkDirectResult {
+                generation,
+                auth_generation,
+                direct,
+            } => {
+                if generation != self.game_mode_generation
+                    || auth_generation != self.auth_generation
+                    || !self.has_any_provider()
+                    || self.closing
+                {
+                    return;
+                }
+                self.game_mode_direct = Some(direct);
+            }
+            WorkerEvent::GameBenchmarkNodeResult {
+                generation,
+                auth_generation,
+                result,
+                done,
+                total,
+            } => {
+                if generation != self.game_mode_generation
+                    || auth_generation != self.auth_generation
+                    || !self.has_any_provider()
+                    || self.closing
+                {
+                    return;
+                }
+                self.game_mode_results.push(result);
+                sort_node_results(&mut self.game_mode_results);
+                self.game_mode_progress_done = done;
+                self.game_mode_progress_total = total;
+            }
+            WorkerEvent::GameBenchmarkFinished {
+                generation,
+                auth_generation,
+                error,
+            } => {
+                if generation != self.game_mode_generation
+                    || auth_generation != self.auth_generation
+                    || !self.has_any_provider()
+                    || self.closing
+                {
+                    return;
+                }
+                self.game_mode_scanning = false;
+                self.game_mode_error = error.clone();
+                if let Some(err) = error {
+                    self.game_mode_status_text = format!("Lỗi: {err}");
+                } else {
+                    self.game_mode_status_text = format!(
+                        "Hoàn tất đo {} node.",
+                        self.game_mode_results.len()
+                    );
+                }
+            }
+            WorkerEvent::WarpOperationSucceeded { profile, notice } => {
+                self.warp_busy = false;
+                self.warp_profile = Some(profile);
+                self.sync_warp_node_into_server_list();
+                self.warp_status_msg = Some(StatusNotice {
+                    text: format!("✓ {notice}"),
+                    level: NoticeLevel::Success,
+                });
+                self.info_toast = Some(StatusNotice {
+                    text: notice,
+                    level: NoticeLevel::Success,
+                });
+                if matches!(self.current_view, AppView::Login | AppView::Srp) {
+                    self.switch_view(AppView::Home, ViewDirection::Forward);
+                }
+            }
+            WorkerEvent::WarpOperationFailed { message } => {
+                self.warp_busy = false;
+                self.warp_status_msg = Some(StatusNotice {
+                    text: format!("❌ {message}"),
+                    level: NoticeLevel::Error,
+                });
+                self.info_toast = Some(StatusNotice {
+                    text: message,
+                    level: NoticeLevel::Error,
+                });
+            }
+            WorkerEvent::WarpProfileUpdated {
+                profile,
+                stop_scanning,
+            } => {
+                self.warp_profile = Some(profile);
+                self.sync_warp_node_into_server_list();
+                if stop_scanning {
+                    self.is_scanning = false;
+                    self.hide_loading_with_delay("● Đã cập nhật Cloudflare WARP.");
+                }
+            }
+            WorkerEvent::WarpDeleted => {
+                self.warp_busy = false;
+                self.warp_profile = None;
+                self.sync_warp_node_into_server_list();
+                self.warp_status_msg = Some(StatusNotice {
+                    text: "Đã xóa cấu hình Cloudflare WARP.".to_owned(),
+                    level: NoticeLevel::Info,
+                });
+                if !self.is_logged_in {
+                    self.active_dialog = ActiveDialog::None;
+                    self.show_login_view();
+                }
+            }
+            WorkerEvent::WarpImportCancelled => {
+                self.warp_busy = false;
+                self.warp_status_msg = None;
+            }
         }
     }
 
@@ -2856,6 +3430,7 @@ pub struct WorkerDeps {
     pub service_repair_poll_interval: Duration,
     pub auth_generation: Arc<AtomicU64>,
     pub update_cancel: Arc<StdMutex<UpdateCancelCoordinator>>,
+    pub game_mode_cancel: Arc<StdMutex<UpdateCancelCoordinator>>,
 }
 
 impl WorkerDeps {
@@ -2886,6 +3461,7 @@ impl WorkerDeps {
             service_repair_poll_interval: Duration::from_millis(500),
             auth_generation,
             update_cancel: Arc::new(StdMutex::new(UpdateCancelCoordinator::default())),
+            game_mode_cancel: Arc::new(StdMutex::new(UpdateCancelCoordinator::default())),
         }
     }
 
@@ -3146,6 +3722,44 @@ pub async fn handle_ui_command(
             if let Err(err) = deps.store.save_client_config(&config) {
                 warn!(error = %err, "failed saving ClientConfig");
             }
+        }
+        UiCommand::StartGameBenchmark {
+            generation,
+            auth_generation,
+            game_id,
+            server_id,
+            candidates,
+            user_location,
+        } => {
+            handle_start_game_benchmark(
+                &deps,
+                generation,
+                auth_generation,
+                &game_id,
+                &server_id,
+                candidates,
+                user_location,
+                tx,
+                wake,
+            )
+            .await;
+        }
+        UiCommand::CancelGameBenchmark { generation } => {
+            if let Ok(mut guard) = deps.game_mode_cancel.lock() {
+                guard.cancel(generation);
+            }
+        }
+        UiCommand::RegisterWarpAuto => {
+            handle_register_warp_auto(&deps, tx, wake).await;
+        }
+        UiCommand::PickAndImportWarpConf => {
+            handle_pick_and_import_warp_conf(&deps, tx, wake).await;
+        }
+        UiCommand::DeleteWarpProfile => {
+            handle_delete_warp_profile(&deps, tx, wake).await;
+        }
+        UiCommand::RefreshWarpOnly { profile } => {
+            handle_refresh_warp_only(&deps, profile, tx, wake).await;
         }
         UiCommand::ShutdownOnExit => {
             let res = deps
@@ -3507,6 +4121,21 @@ async fn handle_scan(
         return;
     }
 
+    if let Ok(Some(mut wp)) = load_warp_profile(deps.store.as_ref()) {
+        let _ = probe_warp_pop_and_ping(&mut wp).await;
+        let _ = save_warp_profile(deps.store.as_ref(), &wp);
+        if deps.is_auth_current(auth_generation) {
+            emit(
+                tx,
+                wake,
+                WorkerEvent::WarpProfileUpdated {
+                    profile: wp,
+                    stop_scanning: false,
+                },
+            );
+        }
+    }
+
     emit(
         tx,
         wake,
@@ -3544,27 +4173,20 @@ async fn handle_connect(
     };
 
     let mut refreshed_key: Option<WgKeySnapshot> = None;
-    if !config.has_usable_key(60) {
-        emit(
-            tx,
-            wake,
-            WorkerEvent::ConnectProgress {
-                generation,
-                text: "● [1/4] 🔑 Đang cấp & kích hoạt WireGuard Key mới từ Proton API..."
-                    .to_owned(),
-                progress: 0.25,
-            },
-        );
-        match TASK_AUTH_GENERATION
-            .scope(auth_generation, deps.proton.ensure_wg_key(false))
-            .await
-        {
-            Ok(updated) => {
-                refreshed_key = Some(WgKeySnapshot::from_config(&updated));
-                config = updated;
-            }
-            Err(err) if err.is_session_expired() => {
-                handle_session_expired(deps, auth_generation, err.to_string(), tx, wake);
+    let (spec, _) = if is_warp_server(&server) {
+        let warp = match load_warp_profile(deps.store.as_ref()) {
+            Ok(Some(wp)) => wp,
+            Ok(None) => {
+                emit(
+                    tx,
+                    wake,
+                    WorkerEvent::ConnectFailed {
+                        generation,
+                        message: "Chưa có cấu hình Cloudflare WARP. Hãy mở Tài khoản & Nguồn VPN để kích hoạt.".to_owned(),
+                        detail: "Missing warp_profile in CredentialStore".to_owned(),
+                        service_unavailable: false,
+                    },
+                );
                 return;
             }
             Err(err) => {
@@ -3573,7 +4195,32 @@ async fn handle_connect(
                     wake,
                     WorkerEvent::ConnectFailed {
                         generation,
-                        message: format!("Không thể cấp WireGuard Key: {err}"),
+                        message: err.to_string(),
+                        detail: err.to_string(),
+                        service_unavailable: false,
+                    },
+                );
+                return;
+            }
+        };
+        emit(
+            tx,
+            wake,
+            WorkerEvent::ConnectProgress {
+                generation,
+                text: "● [2/4] 📝 Đang xác thực cấu hình Cloudflare WARP...".to_owned(),
+                progress: 0.45,
+            },
+        );
+        match validate_and_build_warp_conf(&server, &warp, &config) {
+            Ok(ok) => ok,
+            Err(err) => {
+                emit(
+                    tx,
+                    wake,
+                    WorkerEvent::ConnectFailed {
+                        generation,
+                        message: err.to_string(),
                         detail: err.to_string(),
                         service_unavailable: false,
                     },
@@ -3581,32 +4228,71 @@ async fn handle_connect(
                 return;
             }
         }
-    }
-
-    emit(
-        tx,
-        wake,
-        WorkerEvent::ConnectProgress {
-            generation,
-            text: "● [2/4] 📝 Đang xác thực cấu hình WireGuard...".to_owned(),
-            progress: 0.45,
-        },
-    );
-
-    let (spec, _) = match validate_and_build_conf(&server, &config) {
-        Ok(ok) => ok,
-        Err(err) => {
+    } else {
+        if !config.has_usable_key(60) {
             emit(
                 tx,
                 wake,
-                WorkerEvent::ConnectFailed {
+                WorkerEvent::ConnectProgress {
                     generation,
-                    message: err.to_string(),
-                    detail: err.to_string(),
-                    service_unavailable: false,
+                    text: "● [1/4] 🔑 Đang cấp & kích hoạt WireGuard Key mới từ Proton API..."
+                        .to_owned(),
+                    progress: 0.25,
                 },
             );
-            return;
+            match TASK_AUTH_GENERATION
+                .scope(auth_generation, deps.proton.ensure_wg_key(false))
+                .await
+            {
+                Ok(updated) => {
+                    refreshed_key = Some(WgKeySnapshot::from_config(&updated));
+                    config = updated;
+                }
+                Err(err) if err.is_session_expired() => {
+                    handle_session_expired(deps, auth_generation, err.to_string(), tx, wake);
+                    return;
+                }
+                Err(err) => {
+                    emit(
+                        tx,
+                        wake,
+                        WorkerEvent::ConnectFailed {
+                            generation,
+                            message: format!("Không thể cấp WireGuard Key: {err}"),
+                            detail: err.to_string(),
+                            service_unavailable: false,
+                        },
+                    );
+                    return;
+                }
+            }
+        }
+
+        emit(
+            tx,
+            wake,
+            WorkerEvent::ConnectProgress {
+                generation,
+                text: "● [2/4] 📝 Đang xác thực cấu hình WireGuard...".to_owned(),
+                progress: 0.45,
+            },
+        );
+
+        match validate_and_build_conf(&server, &config) {
+            Ok(ok) => ok,
+            Err(err) => {
+                emit(
+                    tx,
+                    wake,
+                    WorkerEvent::ConnectFailed {
+                        generation,
+                        message: err.to_string(),
+                        detail: err.to_string(),
+                        service_unavailable: false,
+                    },
+                );
+                return;
+            }
         }
     };
 
@@ -4287,12 +4973,219 @@ async fn handle_repair_service(
         }
     }
 
-    emit(
+        emit(
         tx,
         wake,
         WorkerEvent::ServiceRepairFailed {
             message: "Đã chạy cài đặt nhưng FreetonVPNService chưa phản hồi. Hãy bấm 'Kiểm tra lại' sau vài giây.".to_owned(),
             detail: last_err,
+        },
+    );
+}
+
+struct GameModeCancelGuard<'a> {
+    coordinator: &'a StdMutex<UpdateCancelCoordinator>,
+    generation: u64,
+}
+
+impl Drop for GameModeCancelGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.coordinator.lock() {
+            guard.clear(self.generation);
+        }
+    }
+}
+
+async fn handle_start_game_benchmark(
+    deps: &WorkerDeps,
+    generation: u64,
+    auth_generation: u64,
+    game_id: &str,
+    server_id: &str,
+    candidates: Vec<ServerNode>,
+    user_location: Option<(f64, f64)>,
+    tx: &mpsc::UnboundedSender<WorkerEvent>,
+    wake: &(dyn Fn() + Send + Sync),
+) {
+    if !deps.is_auth_current(auth_generation) {
+        return;
+    }
+
+    let cancel_rx_opt = {
+        let mut guard = deps
+            .game_mode_cancel
+            .lock()
+            .expect("game_mode_cancel mutex poisoned");
+        guard.register(generation)
+    };
+    let Some(mut cancel_rx) = cancel_rx_opt else {
+        return;
+    };
+    let _cancel_guard = GameModeCancelGuard {
+        coordinator: &deps.game_mode_cancel,
+        generation,
+    };
+
+    let Some(target) = find_game_server(game_id, server_id) else {
+        emit(
+            tx,
+            wake,
+            WorkerEvent::GameBenchmarkFinished {
+                generation,
+                auth_generation,
+                error: Some("Không tìm thấy máy chủ game đã chọn.".to_owned()),
+            },
+        );
+        return;
+    };
+
+    let total = candidates.len().min(GAME_MAX_CANDIDATES);
+    let warp_profile = load_warp_profile(deps.store.as_ref()).ok().flatten();
+    let needs_proton_key = candidates.iter().any(|s| !is_warp_server(s));
+    let mut cfg = deps.store.load_client_config().unwrap_or_default();
+    if needs_proton_key && !cfg.has_usable_key(WG_KEY_REFRESH_WINDOW_SECS) {
+        emit(
+            tx,
+            wake,
+            WorkerEvent::GameBenchmarkProgress {
+                generation,
+                auth_generation,
+                status_text: "Đang kiểm tra & cấp phát khóa WireGuard...".to_owned(),
+                done: 0,
+                total,
+            },
+        );
+
+        let key_res = tokio::select! {
+            biased;
+            _ = cancel_rx.wait_for(|&cancelled| cancelled) => return,
+            r = TASK_AUTH_GENERATION.scope(auth_generation, deps.proton.ensure_wg_key(false)) => r,
+        };
+
+        if *cancel_rx.borrow() || !deps.is_auth_current(auth_generation) {
+            return;
+        }
+
+        match key_res {
+            Ok(refreshed) => {
+                emit(
+                    tx,
+                    wake,
+                    WorkerEvent::WgKeyRefreshed {
+                        auth_generation,
+                        key: WgKeySnapshot::from_config(&refreshed),
+                    },
+                );
+                cfg = refreshed;
+            }
+            Err(err) if err.is_session_expired() => {
+                handle_session_expired(deps, auth_generation, err.to_string(), tx, wake);
+                return;
+            }
+            Err(err) => {
+                emit(
+                    tx,
+                    wake,
+                    WorkerEvent::GameBenchmarkFinished {
+                        generation,
+                        auth_generation,
+                        error: Some(format!("Chưa có khóa WireGuard hợp lệ: {err}")),
+                    },
+                );
+                return;
+            }
+        }
+    }
+
+    let cancel_for_bench = cancel_rx.clone();
+    let res = run_game_benchmark(
+        target,
+        &candidates,
+        user_location,
+        &cfg,
+        warp_profile.as_ref(),
+        cancel_for_bench,
+        |prog| {
+        if *cancel_rx.borrow() || !deps.is_auth_current(auth_generation) {
+            return;
+        }
+        match prog {
+            GameBenchmarkProgress::ResolvingDns => emit(
+                tx,
+                wake,
+                WorkerEvent::GameBenchmarkProgress {
+                    generation,
+                    auth_generation,
+                    status_text: format!("Đang phân giải địa chỉ {}...", target.display_name),
+                    done: 0,
+                    total,
+                },
+            ),
+            GameBenchmarkProgress::MeasuringDirect => emit(
+                tx,
+                wake,
+                WorkerEvent::GameBenchmarkProgress {
+                    generation,
+                    auth_generation,
+                    status_text: format!("Đang đo mạng trực tiếp tới {}...", target.display_name),
+                    done: 0,
+                    total,
+                },
+            ),
+            GameBenchmarkProgress::DirectComplete(direct) => emit(
+                tx,
+                wake,
+                WorkerEvent::GameBenchmarkDirectResult {
+                    generation,
+                    auth_generation,
+                    direct,
+                },
+            ),
+            GameBenchmarkProgress::ProbingNode {
+                index,
+                total,
+                server_name,
+            } => emit(
+                tx,
+                wake,
+                WorkerEvent::GameBenchmarkProgress {
+                    generation,
+                    auth_generation,
+                    status_text: format!("Đang đo qua {} ({}/{})...", server_name, index + 1, total),
+                    done: index,
+                    total,
+                },
+            ),
+            GameBenchmarkProgress::NodeComplete {
+                index,
+                total,
+                result,
+            } => emit(
+                tx,
+                wake,
+                WorkerEvent::GameBenchmarkNodeResult {
+                    generation,
+                    auth_generation,
+                    result,
+                    done: index + 1,
+                    total,
+                },
+            ),
+        }
+    })
+    .await;
+
+    if *cancel_rx.borrow() || !deps.is_auth_current(auth_generation) {
+        return;
+    }
+
+    emit(
+        tx,
+        wake,
+        WorkerEvent::GameBenchmarkFinished {
+            generation,
+            auth_generation,
+            error: res.err(),
         },
     );
 }
@@ -4518,6 +5411,7 @@ mod tests {
             service_repair_poll_interval: Duration::from_millis(5),
             auth_generation: Arc::new(AtomicU64::new(0)),
             update_cancel: Arc::new(StdMutex::new(UpdateCancelCoordinator::default())),
+            game_mode_cancel: Arc::new(StdMutex::new(UpdateCancelCoordinator::default())),
         }
     }
 
@@ -6108,4 +7002,474 @@ mod tests {
             }
         )));
     }
+
+    #[test]
+    fn test_game_mode_guards_and_selection() {
+        let mut logged_out = AppState::new(false, None, ClientConfig::default(), None, Vec::new());
+        let _ = logged_out.drain_commands();
+        logged_out.show_game_mode_view();
+        assert_eq!(logged_out.current_view, AppView::Login);
+
+        let sg = make_server("SG-FREE#1", "SG", "Singapore", Some(25.0), Some(15.0));
+        let mut state = AppState::new(
+            true,
+            Some("u@proton.me".to_owned()),
+            ClientConfig::default(),
+            None,
+            vec![sg],
+        );
+        let _ = state.drain_commands();
+        state.is_scanning = false;
+
+        // While tunnel is running, start_game_benchmark must refuse silent double-tunneling.
+        state.tunnel_running = true;
+        state.start_game_benchmark();
+        assert!(!state.game_mode_scanning);
+        assert!(state.drain_commands().is_empty());
+
+        // When tunnel is off, start_game_benchmark emits StartGameBenchmark and locks selection.
+        state.tunnel_running = false;
+        state.start_game_benchmark();
+        assert!(state.game_mode_scanning);
+        assert!(state
+            .drain_commands()
+            .iter()
+            .any(|c| matches!(c, UiCommand::StartGameBenchmark { .. })));
+
+        // Selection change is ignored while scanning.
+        state.set_game_mode_selection("valorant".to_owned(), "ap-tokyo".to_owned());
+        assert_eq!(state.game_mode_server_id, "ap-hongkong");
+
+        // Selection change works and clears prior results once idle.
+        state.cancel_game_benchmark();
+        let _ = state.drain_commands();
+        state.game_mode_direct = Some(DirectProbeResult {
+            samples_ms: vec![30.0],
+            median_ms: Some(30.0),
+            jitter_ms: Some(0.0),
+            error: None,
+        });
+        state.set_game_mode_selection("valorant".to_owned(), "ap-tokyo".to_owned());
+        assert_eq!(state.game_mode_server_id, "ap-tokyo");
+        assert!(state.game_mode_direct.is_none());
+    }
+
+    #[test]
+    fn test_game_mode_disconnect_then_auto_scan_and_failure_clears_pending() {
+        let sg = make_server("SG-FREE#1", "SG", "Singapore", Some(25.0), Some(15.0));
+        let mut state = AppState::new(
+            true,
+            Some("u@proton.me".to_owned()),
+            ClientConfig::default(),
+            None,
+            vec![sg],
+        );
+        let _ = state.drain_commands();
+        state.is_scanning = false;
+        state.tunnel_running = true;
+
+        state.disconnect_and_start_game_benchmark();
+        assert!(state.game_mode_pending_scan_after_disconnect);
+        assert!(state.is_disconnecting_vpn);
+        let gen = state.connection_generation;
+        let _ = state.drain_commands();
+
+        // DisconnectSucceeded clears flag and automatically starts Game Mode benchmark.
+        state.apply_event(WorkerEvent::DisconnectSucceeded { generation: gen });
+        assert!(!state.game_mode_pending_scan_after_disconnect);
+        assert!(state.game_mode_scanning);
+        assert!(state
+            .drain_commands()
+            .iter()
+            .any(|c| matches!(c, UiCommand::StartGameBenchmark { .. })));
+
+        // DisconnectFailed clears pending flag without starting scan.
+        state.cancel_game_benchmark();
+        let _ = state.drain_commands();
+        state.tunnel_running = true;
+        state.disconnect_and_start_game_benchmark();
+        let gen2 = state.connection_generation;
+        let _ = state.drain_commands();
+        state.apply_event(WorkerEvent::DisconnectFailed {
+            generation: gen2,
+            message: "err".to_owned(),
+            detail: "detail".to_owned(),
+        });
+        assert!(!state.game_mode_pending_scan_after_disconnect);
+        assert!(!state.game_mode_scanning);
+    }
+
+    #[test]
+    fn test_game_mode_cancel_stale_generation_and_connect_cancels_scan() {
+        let sg = make_server("SG-FREE#1", "SG", "Singapore", Some(25.0), Some(15.0));
+        let jp = make_server("JP-FREE#1", "JP", "Tokyo", Some(45.0), Some(20.0));
+        let mut state = AppState::new(
+            true,
+            Some("u@proton.me".to_owned()),
+            ClientConfig::default(),
+            None,
+            vec![sg.clone(), jp.clone()],
+        );
+        let _ = state.drain_commands();
+        state.is_scanning = false;
+
+        state.start_game_benchmark();
+        let active_gen = state.game_mode_generation;
+        let _ = state.drain_commands();
+
+        // Stale generation event is ignored.
+        state.apply_event(WorkerEvent::GameBenchmarkDirectResult {
+            generation: active_gen.wrapping_sub(1),
+            auth_generation: state.auth_generation,
+            direct: DirectProbeResult {
+                samples_ms: vec![99.0],
+                median_ms: Some(99.0),
+                jitter_ms: Some(0.0),
+                error: None,
+            },
+        });
+        assert!(state.game_mode_direct.is_none());
+
+        // Current generation events populate and sort results ascending by median_ms.
+        state.apply_event(WorkerEvent::GameBenchmarkNodeResult {
+            generation: active_gen,
+            auth_generation: state.auth_generation,
+            result: NodeGameProbeResult {
+                server: jp,
+                handshake_ms: Some(45.0),
+                samples_ms: vec![75.0],
+                median_ms: Some(75.0),
+                jitter_ms: Some(1.0),
+                error: None,
+                attempts: 1,
+            },
+            done: 1,
+            total: 2,
+        });
+        state.apply_event(WorkerEvent::GameBenchmarkNodeResult {
+            generation: active_gen,
+            auth_generation: state.auth_generation,
+            result: NodeGameProbeResult {
+                server: sg.clone(),
+                handshake_ms: Some(25.0),
+                samples_ms: vec![42.0],
+                median_ms: Some(42.0),
+                jitter_ms: Some(0.5),
+                error: None,
+                attempts: 1,
+            },
+            done: 2,
+            total: 2,
+        });
+        assert_eq!(state.game_mode_results.len(), 2);
+        assert_eq!(state.game_mode_results[0].server.name, "SG-FREE#1");
+
+        // Starting a VPN connection cancels the active Game Mode scan and drops late events.
+        state.connect_to_server(sg);
+        assert!(!state.game_mode_scanning);
+        assert_ne!(state.game_mode_generation, active_gen);
+        let cmds = state.drain_commands();
+        assert!(cmds.iter().any(|c| matches!(
+            c,
+            UiCommand::CancelGameBenchmark { generation } if *generation == active_gen
+        )));
+
+        state.apply_event(WorkerEvent::GameBenchmarkFinished {
+            generation: active_gen,
+            auth_generation: state.auth_generation,
+            error: Some("late".to_owned()),
+        });
+        assert!(state.game_mode_error.is_none());
+    }
+
+    #[test]
+    fn test_game_mode_wizard_navigation_and_auto_start() {
+        let sg = make_server("SG-FREE#1", "SG", "Singapore", Some(25.0), Some(15.0));
+        let mut state = AppState::new(
+            true,
+            Some("u@proton.me".to_owned()),
+            ClientConfig::default(),
+            None,
+            vec![sg],
+        );
+        let _ = state.drain_commands();
+        state.is_scanning = false;
+
+        state.show_game_mode_view();
+        assert_eq!(state.current_view, AppView::GameMode);
+        assert_eq!(state.game_mode_step, GameModeStep::SelectGame);
+
+        state.user_location.country = Some("DE".to_owned());
+        state.select_game_mode_game("valorant");
+        assert_eq!(state.game_mode_step, GameModeStep::SelectServer);
+        assert_eq!(state.game_mode_step_dir, ViewDirection::Forward);
+        assert_eq!(state.game_mode_region_filter, Some(GameRegionGroup::Europe));
+
+        state.user_location.country = Some("US".to_owned());
+        state.select_game_mode_game("valorant");
+        assert_eq!(state.game_mode_region_filter, Some(GameRegionGroup::Americas));
+
+        state.user_location.country = Some("VN".to_owned());
+        state.select_game_mode_game("valorant");
+        assert_eq!(state.game_mode_region_filter, Some(GameRegionGroup::Asia));
+
+        // Selecting a single-region game whose servers are outside the user's region clears the
+        // region filter so the list is immediately visible instead of empty.
+        state.select_game_mode_game("minecraft");
+        assert_eq!(state.game_mode_game_id, "minecraft");
+        assert_eq!(state.game_mode_server_id, "mc-hypixel");
+        assert!(state.game_mode_region_filter.is_none());
+
+        state.select_game_mode_game("valorant");
+        assert_eq!(state.game_mode_region_filter, Some(GameRegionGroup::Asia));
+
+        state.select_game_mode_server_and_start("ap-tokyo");
+        assert_eq!(state.game_mode_step, GameModeStep::Benchmark);
+        assert_eq!(state.game_mode_server_id, "ap-tokyo");
+        assert!(state.game_mode_scanning);
+        assert!(state
+            .drain_commands()
+            .iter()
+            .any(|c| matches!(c, UiCommand::StartGameBenchmark { .. })));
+
+        // Backing out from Benchmark cancels active scan and returns to SelectServer.
+        state.game_mode_go_back();
+        assert_eq!(state.game_mode_step, GameModeStep::SelectServer);
+        assert_eq!(state.game_mode_step_dir, ViewDirection::Backward);
+        assert!(!state.game_mode_scanning);
+        assert!(state
+            .drain_commands()
+            .iter()
+            .any(|c| matches!(c, UiCommand::CancelGameBenchmark { .. })));
+
+        // Selecting server while tunnel_running moves to Benchmark without starting scan.
+        state.tunnel_running = true;
+        state.select_game_mode_server_and_start("ap-singapore");
+        assert_eq!(state.game_mode_step, GameModeStep::Benchmark);
+        assert_eq!(state.game_mode_server_id, "ap-singapore");
+        assert!(!state.game_mode_scanning);
+        assert!(state.drain_commands().is_empty());
+
+        // Stepping back twice returns to Home.
+        state.game_mode_go_back();
+        assert_eq!(state.game_mode_step, GameModeStep::SelectServer);
+        state.game_mode_go_back();
+        assert_eq!(state.game_mode_step, GameModeStep::SelectGame);
+        state.game_mode_go_back();
+        assert_eq!(state.current_view, AppView::Home);
+    }
+
+    #[test]
+    fn test_warp_provider_sync_scan_preservation_and_standalone_access() {
+        let mut state = AppState::new(false, None, ClientConfig::default(), None, Vec::new());
+        let _ = state.drain_commands();
+        assert!(!state.has_any_provider());
+
+        let wp = WarpProfile {
+            private_key: "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=".to_owned(),
+            peer_public_key: freeton_core::warp::WARP_DEFAULT_PEER_PUBKEY.to_owned(),
+            address: freeton_core::warp::WARP_DEFAULT_ADDRESS.to_owned(),
+            dns: freeton_core::warp::WARP_DEFAULT_DNS.to_owned(),
+            endpoint_ip: "162.159.192.5".to_owned(),
+            endpoint_port: 2408,
+            mtu: 1280,
+            account_id: "warp-1".to_owned(),
+            account_type: "free".to_owned(),
+            colo: Some("HKG".to_owned()),
+            country: Some("HK".to_owned()),
+            city: Some("Hong Kong".to_owned()),
+            latitude: Some(22.32),
+            longitude: Some(114.17),
+            ping_ms: Some(29.0),
+        };
+
+        // Activating WARP succeeds even when logged out of Proton and unlocks Home & Game Mode.
+        state.apply_event(WorkerEvent::WarpOperationSucceeded {
+            profile: wp.clone(),
+            notice: "Đã kích hoạt WARP".to_owned(),
+        });
+        assert!(state.has_any_provider());
+        assert_eq!(state.current_view, AppView::Home);
+        assert_eq!(state.all_free_servers.len(), 1);
+        assert!(is_warp_server(&state.all_free_servers[0]));
+        assert!(state.selected_server.as_ref().is_some_and(is_warp_server));
+
+        state.show_game_mode_view();
+        assert_eq!(state.current_view, AppView::GameMode);
+        state.start_game_benchmark();
+        assert!(state.game_mode_scanning);
+        state.cancel_game_benchmark();
+        let _ = state.drain_commands();
+
+        // Proton ScanComplete preserves active WARP node in all_free_servers.
+        state.is_logged_in = true;
+        state.auth_generation = 1;
+        let sg = make_server("SG-FREE#1", "SG", "Singapore", Some(25.0), Some(15.0));
+        state.apply_event(WorkerEvent::ScanComplete {
+            auth_generation: 1,
+            raw_payload: None,
+            servers: vec![sg],
+        });
+        assert!(state.all_free_servers.iter().any(is_warp_server));
+        assert!(state.all_free_servers.iter().any(|s| s.name == "SG-FREE#1"));
+
+        // Deleting WARP removes it cleanly.
+        state.apply_event(WorkerEvent::WarpDeleted);
+        assert!(!state.all_free_servers.iter().any(is_warp_server));
+    }
+}
+
+async fn handle_register_warp_auto(
+    deps: &WorkerDeps,
+    tx: &mpsc::UnboundedSender<WorkerEvent>,
+    wake: &(dyn Fn() + Send + Sync),
+) {
+    match register_warp_profile().await {
+        Ok(mut profile) => {
+            let _ = probe_warp_pop_and_ping(&mut profile).await;
+            match save_warp_profile(deps.store.as_ref(), &profile) {
+                Ok(()) => {
+                    let brand = profile.display_brand();
+                    let colo_desc = profile
+                        .colo
+                        .as_deref()
+                        .map(|c| format!(" (PoP {c})"))
+                        .unwrap_or_default();
+                    emit(
+                        tx,
+                        wake,
+                        WorkerEvent::WarpOperationSucceeded {
+                            profile,
+                            notice: format!("Đã kích hoạt {brand}{colo_desc}!"),
+                        },
+                    );
+                }
+                Err(err) => emit(
+                    tx,
+                    wake,
+                    WorkerEvent::WarpOperationFailed {
+                        message: format!("Không lưu được cấu hình WARP: {err}"),
+                    },
+                ),
+            }
+        }
+        Err(err) => emit(
+            tx,
+            wake,
+            WorkerEvent::WarpOperationFailed { message: err },
+        ),
+    }
+}
+
+async fn handle_pick_and_import_warp_conf(
+    deps: &WorkerDeps,
+    tx: &mpsc::UnboundedSender<WorkerEvent>,
+    wake: &(dyn Fn() + Send + Sync),
+) {
+    let picked = tokio::task::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .add_filter("WireGuard / wgcf Config", &["conf"])
+            .set_title("Chọn file Cloudflare WARP / wgcf (.conf)")
+            .pick_file()
+    })
+    .await;
+
+    let Some(path) = picked.ok().flatten() else {
+        emit(tx, wake, WorkerEvent::WarpImportCancelled);
+        return;
+    };
+
+    let filename = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("wgcf-profile.conf")
+        .to_owned();
+
+    match tokio::task::spawn_blocking(move || std::fs::read_to_string(&path)).await {
+        Ok(Ok(content)) => match parse_warp_conf(&content) {
+            Ok(mut profile) => {
+                resolve_warp_endpoint(&mut profile).await;
+                let _ = probe_warp_pop_and_ping(&mut profile).await;
+                match save_warp_profile(deps.store.as_ref(), &profile) {
+                    Ok(()) => {
+                        let brand = profile.display_brand();
+                        let colo_desc = profile
+                            .colo
+                            .as_deref()
+                            .map(|c| format!(" • PoP {c}"))
+                            .unwrap_or_default();
+                        emit(
+                            tx,
+                            wake,
+                            WorkerEvent::WarpOperationSucceeded {
+                                profile,
+                                notice: format!("Đã nạp {brand} từ {filename}{colo_desc}!"),
+                            },
+                        );
+                    }
+                    Err(err) => emit(
+                        tx,
+                        wake,
+                        WorkerEvent::WarpOperationFailed {
+                            message: format!("Không lưu được cấu hình WARP: {err}"),
+                        },
+                    ),
+                }
+            }
+            Err(err) => emit(
+                tx,
+                wake,
+                WorkerEvent::WarpOperationFailed { message: err },
+            ),
+        },
+        Ok(Err(err)) => emit(
+            tx,
+            wake,
+            WorkerEvent::WarpOperationFailed {
+                message: format!("Không đọc được file {filename}: {err}"),
+            },
+        ),
+        Err(err) => emit(
+            tx,
+            wake,
+            WorkerEvent::WarpOperationFailed {
+                message: format!("Lỗi tác vụ đọc file: {err}"),
+            },
+        ),
+    }
+}
+
+async fn handle_delete_warp_profile(
+    deps: &WorkerDeps,
+    tx: &mpsc::UnboundedSender<WorkerEvent>,
+    wake: &(dyn Fn() + Send + Sync),
+) {
+    match delete_warp_profile(deps.store.as_ref()) {
+        Ok(()) => emit(tx, wake, WorkerEvent::WarpDeleted),
+        Err(err) => emit(
+            tx,
+            wake,
+            WorkerEvent::WarpOperationFailed {
+                message: format!("Không xóa được cấu hình WARP: {err}"),
+            },
+        ),
+    }
+}
+
+async fn handle_refresh_warp_only(
+    deps: &WorkerDeps,
+    mut profile: WarpProfile,
+    tx: &mpsc::UnboundedSender<WorkerEvent>,
+    wake: &(dyn Fn() + Send + Sync),
+) {
+    let _ = probe_warp_pop_and_ping(&mut profile).await;
+    let _ = save_warp_profile(deps.store.as_ref(), &profile);
+    emit(
+        tx,
+        wake,
+        WorkerEvent::WarpProfileUpdated {
+            profile,
+            stop_scanning: true,
+        },
+    );
 }
