@@ -91,4 +91,18 @@ void main() {
     expect(encoded['pingTarget'], '1.2.3.4');
     expect(encoded['pingMs'], 35.5);
   });
+
+  test('send on stopped ProcessBridgeClient emits BridgeErrorEvent without throwing', () async {
+    final client = ProcessBridgeClient();
+    final events = <BridgeEvent>[];
+    final sub = client.events.listen(events.add);
+
+    await client.send(const {'type': 'scan_servers', 'fetch_location': true});
+    await Future<void>.delayed(Duration.zero);
+
+    expect(events, hasLength(1));
+    expect(events.first, isA<BridgeErrorEvent>());
+    await sub.cancel();
+    await client.dispose();
+  });
 }

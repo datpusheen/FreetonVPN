@@ -52,7 +52,9 @@ class AppController extends ChangeNotifier {
   String? loginErrorMessage;
   String? loginCaptchaMessage;
   String? lastErrorMessage;
+  String? lastErrorCommand;
   bool _manualLoginScreen = false;
+  int? _activeSessionStartUnix;
 
   bool get hasAnyProvider => isLoggedIn || warp != null;
   bool get canEnterHome => hasAnyProvider && !_manualLoginScreen;
@@ -120,6 +122,10 @@ class AppController extends ChangeNotifier {
         loginErrorMessage = event.message;
       case LoginErrorEvent():
         isLoggingIn = false;
+        if (event.detail == 'pending_session_id not found') {
+          needsTwoFactor = false;
+          _pendingSessionId = null;
+        }
         loginErrorTitle = event.title;
         loginErrorMessage = event.message;
         loginStatusText = event.message;
@@ -149,49 +155,81 @@ class AppController extends ChangeNotifier {
         }
       case ScanNeedsLoginEvent():
         isScanning = false;
+        isLoggedIn = false;
+        activeAccount = null;
         scanStatusText = event.message;
-        if (!hasAnyProvider) {
-          isLoggedIn = false;
-        }
       case ScanErrorEvent():
         isScanning = false;
         scanStatusText = event.message;
         lastErrorMessage = event.message;
+        lastErrorCommand = 'scan_servers';
       case PrefsUpdatedEvent():
         themeMode = event.uiTheme;
         animationsEnabled = event.animationsEnabled;
       case WarpUpdatedEvent():
         warpBusy = false;
-        warp = event.warp;
         if (event.error != null) {
           lastErrorMessage = event.error;
-        } else if (event.serverNode != null) {
-          final updated = servers.where((s) => !s.isWarp).toList()..add(event.serverNode!);
-          servers = updated;
-          selectedServer ??= event.serverNode;
+          lastErrorCommand = 'warp';
         } else {
-          servers = servers.where((s) => !s.isWarp).toList();
-          if (selectedServer?.isWarp == true) {
-            selectedServer = bestServer(servers);
+          warp = event.warp;
+          if (event.serverNode != null) {
+            final updated = servers.where((s) => !s.isWarp).toList()..add(event.serverNode!);
+            servers = updated;
+            if (selectedServer == null || selectedServer!.isWarp) {
+              selectedServer = event.serverNode;
+            }
+          } else {
+            servers = servers.where((s) => !s.isWarp).toList();
+            if (selectedServer?.isWarp == true) {
+              selectedServer = bestServer(servers);
+            }
           }
         }
       case BridgeErrorEvent():
+        isLoggingIn = false;
+        isScanning = false;
+        warpBusy = false;
+        if (tunnelState.isConnecting || tunnelState.isDisconnecting) {
+          tunnelState = const TunnelState(status: TunnelStatus.disconnected);
+        }
         lastErrorMessage = event.message;
+        lastErrorCommand = event.command;
     }
     notifyListeners();
   }
 
   void _updateTunnelState(TunnelState next) {
-    tunnelState = next;
-    _sessionTimer?.cancel();
-    _sessionTimer = null;
-    if (next.isVerified && next.activeTunnel != null) {
-      _recomputeSessionDuration();
-      _sessionTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+    var effective = next;
+    if (next.isVerified &&
+        next.activeTunnel != null &&
+        next.livePublicIp == null &&
+        tunnelState.isVerified &&
+        tunnelState.activeTunnel?.connectedAtUnix == next.activeTunnel!.connectedAtUnix &&
+        tunnelState.livePublicIp != null) {
+      effective = TunnelState(
+        status: next.status,
+        activeTunnel: next.activeTunnel,
+        reason: next.reason,
+        livePublicIp: tunnelState.livePublicIp,
+      );
+    }
+    tunnelState = effective;
+    if (effective.isVerified && effective.activeTunnel != null) {
+      final startedAt = effective.activeTunnel!.connectedAtUnix;
+      if (_sessionTimer == null || _activeSessionStartUnix != startedAt) {
+        _sessionTimer?.cancel();
+        _activeSessionStartUnix = startedAt;
         _recomputeSessionDuration();
-        notifyListeners();
-      });
+        _sessionTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+          _recomputeSessionDuration();
+          notifyListeners();
+        });
+      }
     } else {
+      _sessionTimer?.cancel();
+      _sessionTimer = null;
+      _activeSessionStartUnix = null;
       sessionDuration = Duration.zero;
     }
   }
@@ -266,6 +304,27 @@ class AppController extends ChangeNotifier {
     });
   }
 
+  void resetTwoFactor() {
+    needsTwoFactor = false;
+    _pendingSessionId = null;
+    loginStatusText = null;
+    loginErrorTitle = null;
+    loginErrorMessage = null;
+    notifyListeners();
+  }
+
+  void clearError() {
+    lastErrorMessage = null;
+    lastErrorCommand = null;
+    notifyListeners();
+  }
+
+  Future<void> restartBridge() async {
+    clearError();
+    await _transport.restart();
+    await _transport.send(const {'type': 'init'});
+  }
+
   void openLoginFromAccounts() {
     _manualLoginScreen = true;
     notifyListeners();
@@ -291,17 +350,20 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> refreshStatus() async {
+    if (tunnelState.isConnecting || tunnelState.isDisconnecting) return;
     await _transport.send(const {'type': 'refresh_status'});
   }
 
   Future<void> toggleVpn() async {
-    if (tunnelState.isRunning || tunnelState.isConnecting) {
+    if (tunnelState.isConnecting || tunnelState.isDisconnecting) return;
+    if (tunnelState.isRunning) {
       await disconnect();
       return;
     }
     final target = selectedServer ?? bestServer(servers);
     if (target == null) {
       lastErrorMessage = 'Chưa có máy chủ khả dụng để kết nối.';
+      lastErrorCommand = 'connect';
       notifyListeners();
       return;
     }
@@ -310,6 +372,8 @@ class AppController extends ChangeNotifier {
 
   Future<void> selectAndConnect(ServerNode server) async {
     selectedServer = server;
+    lastErrorMessage = null;
+    lastErrorCommand = null;
     tunnelState = const TunnelState(status: TunnelStatus.connecting);
     notifyListeners();
     await _transport.send({
@@ -319,6 +383,11 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> disconnect() async {
+    tunnelState = TunnelState(
+      status: TunnelStatus.disconnecting,
+      activeTunnel: tunnelState.activeTunnel,
+    );
+    notifyListeners();
     await _transport.send(const {'type': 'disconnect'});
   }
 

@@ -19,6 +19,9 @@ class _TestTransport implements BridgeTransport {
   Future<void> start() async {}
 
   @override
+  Future<void> restart() async {}
+
+  @override
   Future<void> send(Map<String, dynamic> command) async => sent.add(command);
 
   void emit(BridgeEvent ev) => _ctrl.add(ev);
@@ -192,6 +195,33 @@ void main() {
     await tester.tap(find.text('JP-FREE#7'));
     await tester.pump();
     expect(drawerOpened, isTrue);
+    await tester.runAsync(ctrl.disposeController);
+  });
+
+  testWidgets('StatusCard renders ĐANG NGẮT KẾT NỐI and disables Switch mid-transition', (tester) async {
+    final transport = _TestTransport();
+    final ctrl = AppController(transport, enablePolling: false);
+    await ctrl.initialize();
+    transport.emit(
+      const InitStateEvent(
+        isLoggedIn: true,
+        account: 'u@proton.me',
+        uiTheme: FreetonThemeMode.teal,
+        animationsEnabled: false,
+        windowsAccentRgb: null,
+        userLocation: UserLocation(country: 'VN', lat: 21.0, lon: 105.8),
+        servers: [],
+        warp: null,
+        serviceHealth: ServiceHealth(healthy: true),
+        tunnelState: TunnelState(status: TunnelStatus.disconnecting),
+      ),
+    );
+    await tester.pumpWidget(_wrap(HomeScreen(controller: ctrl, onOpenDrawer: () {}), ctrl));
+    await tester.pump();
+
+    expect(find.text('ĐANG NGẮT KẾT NỐI...'), findsOneWidget);
+    final sw = tester.widget<Switch>(find.byType(Switch));
+    expect(sw.onChanged, isNull);
     await tester.runAsync(ctrl.disposeController);
   });
 }

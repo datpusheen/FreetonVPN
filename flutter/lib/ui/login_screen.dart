@@ -195,6 +195,13 @@ class _LoginScreenState extends State<LoginScreen> {
                   minimumSize: const Size.fromHeight(44),
                 ),
               ),
+              if (ctrl.needsTwoFactor) ...[
+                const SizedBox(height: 6),
+                TextButton(
+                  onPressed: ctrl.isLoggingIn ? null : ctrl.resetTwoFactor,
+                  child: const Text('Đổi tài khoản / Nhập lại'),
+                ),
+              ],
               if (ctrl.showBackOnLogin) ...[
                 const SizedBox(height: 8),
                 TextButton(

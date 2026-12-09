@@ -14,11 +14,12 @@ NoticeLevel parseNoticeLevel(String? raw) {
   };
 }
 
-enum TunnelStatus { disconnected, connecting, verifying, connected, unverified }
+enum TunnelStatus { disconnected, connecting, disconnecting, verifying, connected, unverified }
 
 TunnelStatus parseTunnelStatus(String? raw) {
   return switch (raw) {
     'connecting' => TunnelStatus.connecting,
+    'disconnecting' => TunnelStatus.disconnecting,
     'verifying' => TunnelStatus.verifying,
     'connected' => TunnelStatus.connected,
     'unverified' => TunnelStatus.unverified,
@@ -233,6 +234,8 @@ class TunnelState {
   bool get isVerified => status == TunnelStatus.connected;
 
   bool get isConnecting => status == TunnelStatus.connecting;
+
+  bool get isDisconnecting => status == TunnelStatus.disconnecting;
 
   factory TunnelState.fromJson(Map<String, dynamic> json) {
     final activeRaw = json['active_tunnel'];

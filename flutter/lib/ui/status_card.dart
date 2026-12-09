@@ -48,6 +48,15 @@ class StatusCard extends StatelessWidget {
       badgeText = '● Đang kết nối';
       badgeBg = Color.lerp(extra.warningContainer, scheme.surface, 0.25)!;
       badgeFg = extra.warning;
+    } else if (tunnel.isDisconnecting) {
+      cardFill = extra.warningContainer;
+      headline = 'ĐANG NGẮT KẾT NỐI...';
+      headlineColor = extra.onWarningContainer;
+      subtitle = 'Đang ngắt WireGuard Tunnel & hoàn trả mạng...';
+      subtitleColor = extra.onWarningContainer;
+      badgeText = '● Đang ngắt';
+      badgeBg = Color.lerp(extra.warningContainer, scheme.surface, 0.25)!;
+      badgeFg = extra.warning;
     } else if (tunnel.isVerified && tunnel.activeTunnel != null) {
       final info = tunnel.activeTunnel!;
       final countryLabel = countryDisplayName(info.country);
@@ -85,6 +94,7 @@ class StatusCard extends StatelessWidget {
     }
 
     final switchOn = tunnel.isRunning || tunnel.isConnecting;
+    final switchBusy = tunnel.isConnecting || tunnel.isDisconnecting;
 
     return AnimatedContainer(
       duration: animDur,
@@ -144,7 +154,7 @@ class StatusCard extends StatelessWidget {
           const SizedBox(width: 10),
           Switch(
             value: switchOn,
-            onChanged: (_) => controller.toggleVpn(),
+            onChanged: switchBusy ? null : (_) => controller.toggleVpn(),
           ),
         ],
       ),

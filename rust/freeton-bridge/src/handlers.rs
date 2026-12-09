@@ -40,6 +40,7 @@ pub struct BridgeState {
     pending_2fa: StdMutex<HashMap<String, (String, StoredAuthSession)>>,
     next_pending_id: AtomicU64,
     warp_probe_override: Option<WarpProbeFn>,
+    cached_public_ip: StdMutex<Option<(i64, String)>>,
 }
 
 impl BridgeState {
@@ -56,6 +57,7 @@ impl BridgeState {
             pending_2fa: StdMutex::new(HashMap::new()),
             next_pending_id: AtomicU64::new(1),
             warp_probe_override: None,
+            cached_public_ip: StdMutex::new(None),
         }
     }
 
@@ -76,6 +78,7 @@ impl BridgeState {
             pending_2fa: StdMutex::new(HashMap::new()),
             next_pending_id: AtomicU64::new(1),
             warp_probe_override,
+            cached_public_ip: StdMutex::new(None),
         }
     }
 
@@ -199,11 +202,7 @@ pub async fn handle_command(
         BridgeCommand::Disconnect => handle_disconnect(state, emit).await,
         BridgeCommand::RefreshStatus => {
             let (health, mut tunnel, _) = query_service_status(state.pipe.as_ref()).await;
-            if tunnel.status == TunnelStatusKind::Connected {
-                if let Ok(ip) = state.proton.fetch_public_ip().await {
-                    tunnel.live_public_ip = Some(ip);
-                }
-            }
+            resolve_cached_public_ip(state, &mut tunnel).await;
             emit(BridgeEvent::ServiceHealth {
                 healthy: health.healthy,
                 error: health.error,
@@ -214,7 +213,16 @@ pub async fn handle_command(
             ui_theme,
             animations_enabled,
         } => {
-            let mut cfg = state.store.load_client_config().unwrap_or_default();
+            let mut cfg = match state.store.load_client_config() {
+                Ok(c) => c,
+                Err(err) => {
+                    emit(BridgeEvent::Error {
+                        command: Some("update_ui_prefs".to_owned()),
+                        message: format!("Không thể đọc cấu hình hiện tại: {err}"),
+                    });
+                    return;
+                }
+            };
             if let Some(theme) = ui_theme {
                 cfg.ui_theme = theme;
             }
@@ -234,7 +242,29 @@ pub async fn handle_command(
             });
         }
         BridgeCommand::WarpRegister => handle_warp_register(state, emit).await,
-        BridgeCommand::WarpDelete => handle_warp_delete(state, emit),
+        BridgeCommand::WarpDelete => handle_warp_delete(state, emit).await,
+    }
+}
+
+async fn resolve_cached_public_ip(state: &BridgeState, tunnel: &mut TunnelStatePayload) {
+    if tunnel.status != TunnelStatusKind::Connected {
+        *state.cached_public_ip.lock().expect("cached_public_ip mutex") = None;
+        return;
+    }
+    let session_ts = tunnel
+        .active_tunnel
+        .as_ref()
+        .map(|a| a.connected_at_unix)
+        .unwrap_or(0);
+    if let Some((cached_ts, ref ip)) = *state.cached_public_ip.lock().expect("cached_public_ip mutex") {
+        if cached_ts == session_ts {
+            tunnel.live_public_ip = Some(ip.clone());
+            return;
+        }
+    }
+    if let Ok(ip) = state.proton.fetch_public_ip().await {
+        *state.cached_public_ip.lock().expect("cached_public_ip mutex") = Some((session_ts, ip.clone()));
+        tunnel.live_public_ip = Some(ip);
     }
 }
 
@@ -254,9 +284,17 @@ async fn handle_init(state: &BridgeState, emit: &mut (dyn FnMut(BridgeEvent) + S
     append_warp_node_if_missing(&mut servers, warp.as_ref());
 
     let (service_health, mut tunnel_state, _) = query_service_status(state.pipe.as_ref()).await;
-    if tunnel_state.status == TunnelStatusKind::Connected {
-        if let Ok(ip) = state.proton.fetch_public_ip().await {
-            tunnel_state.live_public_ip = Some(ip);
+    let needs_ip_lookup = tunnel_state.status == TunnelStatusKind::Connected;
+    if needs_ip_lookup {
+        let session_ts = tunnel_state
+            .active_tunnel
+            .as_ref()
+            .map(|a| a.connected_at_unix)
+            .unwrap_or(0);
+        if let Some((ts, ref ip)) = *state.cached_public_ip.lock().expect("cached_public_ip mutex") {
+            if ts == session_ts {
+                tunnel_state.live_public_ip = Some(ip.clone());
+            }
         }
     }
 
@@ -270,8 +308,15 @@ async fn handle_init(state: &BridgeState, emit: &mut (dyn FnMut(BridgeEvent) + S
         servers,
         warp: warp.as_ref().map(WarpSummary::from),
         service_health,
-        tunnel_state,
+        tunnel_state: tunnel_state.clone(),
     });
+
+    if needs_ip_lookup && tunnel_state.live_public_ip.is_none() {
+        resolve_cached_public_ip(state, &mut tunnel_state).await;
+        if tunnel_state.live_public_ip.is_some() {
+            emit(BridgeEvent::TunnelState(tunnel_state));
+        }
+    }
 }
 
 async fn handle_srp_login(
@@ -287,7 +332,8 @@ async fn handle_srp_login(
             .pending_2fa
             .lock()
             .expect("pending_2fa mutex")
-            .remove(&pending_id);
+            .get(&pending_id)
+            .cloned();
         let Some((account, pending_session)) = pending else {
             emit(BridgeEvent::LoginError {
                 title: "Phiên 2FA đã hết hạn".to_owned(),
@@ -302,6 +348,11 @@ async fn handle_srp_login(
         });
         match state.proton.submit_2fa(&pending_session, &two_factor).await {
             Ok(completed) => {
+                state
+                    .pending_2fa
+                    .lock()
+                    .expect("pending_2fa mutex")
+                    .remove(&pending_id);
                 if let Err(err) = state.store.save_auth_session(&account, &completed) {
                     emit(BridgeEvent::LoginError {
                         title: "Lỗi lưu phiên".to_owned(),
@@ -313,6 +364,13 @@ async fn handle_srp_login(
                 emit(BridgeEvent::LoginSuccess { account });
             }
             Err(err) => {
+                if err.is_session_expired() {
+                    state
+                        .pending_2fa
+                        .lock()
+                        .expect("pending_2fa mutex")
+                        .remove(&pending_id);
+                }
                 emit(BridgeEvent::LoginError {
                     title: "Xác thực 2FA thất bại".to_owned(),
                     message: err.to_string(),
@@ -391,6 +449,27 @@ async fn handle_srp_login(
     }
 }
 
+fn clear_proton_session_and_cache(state: &BridgeState) {
+    if let Ok(Some(account)) = state.store.load_active_account() {
+        let _ = state
+            .store
+            .delete_password(KEYRING_SERVICE_SRP, &session_username_key(&account));
+    }
+    let _ = state
+        .store
+        .delete_password(KEYRING_SERVICE_SRP, KEYRING_ACCOUNT_SRP);
+    let _ = ServerCacheManager::clear(&state.cache_path);
+
+    if let Ok(mut cfg) = state.store.load_client_config() {
+        if cfg.expiration > 0 {
+            cfg.private_key.clear();
+            cfg.public_key.clear();
+            cfg.expiration = 0;
+            let _ = state.store.save_client_config(&cfg);
+        }
+    }
+}
+
 async fn handle_logout(state: &BridgeState, emit: &mut (dyn FnMut(BridgeEvent) + Send)) {
     let warp = load_warp_profile(state.store.as_ref()).ok().flatten();
     let (_, _, raw_health) = query_service_status(state.pipe.as_ref()).await;
@@ -408,10 +487,18 @@ async fn handle_logout(state: &BridgeState, emit: &mut (dyn FnMut(BridgeEvent) +
             | TunnelHealthState::Connected(info)
             | TunnelHealthState::Unverified { info, .. } => {
                 if !is_active_warp_tunnel(&info, warp.as_ref()) {
-                    let _ = state
+                    if let Err(err) = state
                         .pipe
                         .send_request(&ServiceRequest::Disconnect, PIPE_CONTROL_TIMEOUT)
-                        .await;
+                        .await
+                    {
+                        emit(BridgeEvent::Error {
+                            command: Some("logout".to_owned()),
+                            message: format!("Không thể ngắt kết nối Proton VPN trước khi đăng xuất: {err}"),
+                        });
+                        return;
+                    }
+                    *state.cached_public_ip.lock().expect("cached_public_ip mutex") = None;
                     emit(BridgeEvent::TunnelState(
                         TunnelStatePayload::from_health_state(&TunnelHealthState::Disconnected, None),
                     ));
@@ -421,23 +508,7 @@ async fn handle_logout(state: &BridgeState, emit: &mut (dyn FnMut(BridgeEvent) +
         }
     }
 
-    if let Ok(Some(account)) = state.store.load_active_account() {
-        let _ = state
-            .store
-            .delete_password(KEYRING_SERVICE_SRP, &session_username_key(&account));
-    }
-    let _ = state
-        .store
-        .delete_password(KEYRING_SERVICE_SRP, KEYRING_ACCOUNT_SRP);
-    let _ = ServerCacheManager::clear(&state.cache_path);
-
-    let mut cfg = state.store.load_client_config().unwrap_or_default();
-    if cfg.expiration > 0 {
-        cfg.private_key.clear();
-        cfg.public_key.clear();
-        cfg.expiration = 0;
-        let _ = state.store.save_client_config(&cfg);
-    }
+    clear_proton_session_and_cache(state);
 
     let mut servers = Vec::new();
     append_warp_node_if_missing(&mut servers, warp.as_ref());
@@ -518,14 +589,46 @@ async fn handle_scan_servers(
             });
         }
         Err(ApiError::NotAuthenticated) => {
-            emit(BridgeEvent::ScanNeedsLogin {
-                message: "Chưa có phiên đăng nhập Proton.".to_owned(),
-            });
+            clear_proton_session_and_cache(state);
+            if let Some(ref mut wp) = warp {
+                state.probe_warp(wp).await;
+                let _ = save_warp_profile(state.store.as_ref(), wp);
+                let node = wp.to_server_node();
+                emit(BridgeEvent::LoggedOut {
+                    servers: vec![node.clone()],
+                });
+                emit(BridgeEvent::ScanComplete {
+                    servers: vec![node],
+                    user_location: None,
+                    from_cache: false,
+                    warning: Some("Chưa có phiên đăng nhập Proton; chỉ hiển thị Cloudflare WARP.".to_owned()),
+                });
+            } else {
+                emit(BridgeEvent::ScanNeedsLogin {
+                    message: "Chưa có phiên đăng nhập Proton.".to_owned(),
+                });
+            }
         }
         Err(err) if err.is_session_expired() => {
-            emit(BridgeEvent::ScanNeedsLogin {
-                message: format!("Phiên đăng nhập Proton đã hết hạn: {err}"),
-            });
+            clear_proton_session_and_cache(state);
+            if let Some(ref mut wp) = warp {
+                state.probe_warp(wp).await;
+                let _ = save_warp_profile(state.store.as_ref(), wp);
+                let node = wp.to_server_node();
+                emit(BridgeEvent::LoggedOut {
+                    servers: vec![node.clone()],
+                });
+                emit(BridgeEvent::ScanComplete {
+                    servers: vec![node],
+                    user_location: None,
+                    from_cache: false,
+                    warning: Some(format!("Phiên Proton đã hết hạn ({err}); đang giữ Cloudflare WARP.")),
+                });
+            } else {
+                emit(BridgeEvent::ScanNeedsLogin {
+                    message: format!("Phiên đăng nhập Proton đã hết hạn: {err}"),
+                });
+            }
         }
         Err(err) => {
             warn!(error = %err, "fetch_logicals_raw failed");
@@ -634,25 +737,27 @@ async fn handle_connect(
                     None,
                 );
             }
-            if tunnel.status == TunnelStatusKind::Connected {
-                if let Ok(ip) = state.proton.fetch_public_ip().await {
-                    tunnel.live_public_ip = Some(ip);
-                }
-            }
             emit(BridgeEvent::ServiceHealth {
                 healthy: health.healthy,
                 error: health.error,
             });
-            emit(BridgeEvent::TunnelState(tunnel));
+            emit(BridgeEvent::TunnelState(tunnel.clone()));
+            if tunnel.status == TunnelStatusKind::Connected {
+                resolve_cached_public_ip(state, &mut tunnel).await;
+                if tunnel.live_public_ip.is_some() {
+                    emit(BridgeEvent::TunnelState(tunnel));
+                }
+            }
         }
         Ok(ServiceResponse::Status(health_state)) => {
             let mut tunnel = TunnelStatePayload::from_health_state(&health_state, None);
+            emit(BridgeEvent::TunnelState(tunnel.clone()));
             if tunnel.status == TunnelStatusKind::Connected {
-                if let Ok(ip) = state.proton.fetch_public_ip().await {
-                    tunnel.live_public_ip = Some(ip);
+                resolve_cached_public_ip(state, &mut tunnel).await;
+                if tunnel.live_public_ip.is_some() {
+                    emit(BridgeEvent::TunnelState(tunnel));
                 }
             }
-            emit(BridgeEvent::TunnelState(tunnel));
         }
         Ok(ServiceResponse::Error { message, .. }) => {
             emit(BridgeEvent::Error {
@@ -722,13 +827,14 @@ async fn handle_disconnect(state: &BridgeState, emit: &mut (dyn FnMut(BridgeEven
 }
 
 async fn handle_warp_register(state: &BridgeState, emit: &mut (dyn FnMut(BridgeEvent) + Send)) {
+    let existing = load_warp_profile(state.store.as_ref()).ok().flatten();
     match register_warp_profile().await {
         Ok(mut profile) => {
             state.probe_warp(&mut profile).await;
             if let Err(err) = save_warp_profile(state.store.as_ref(), &profile) {
                 emit(BridgeEvent::WarpUpdated {
-                    warp: None,
-                    server_node: None,
+                    warp: existing.as_ref().map(WarpSummary::from),
+                    server_node: existing.as_ref().map(WarpProfile::to_server_node),
                     error: Some(format!("Không thể lưu WARP: {err}")),
                 });
                 return;
@@ -742,19 +848,39 @@ async fn handle_warp_register(state: &BridgeState, emit: &mut (dyn FnMut(BridgeE
         }
         Err(err) => {
             emit(BridgeEvent::WarpUpdated {
-                warp: None,
-                server_node: None,
+                warp: existing.as_ref().map(WarpSummary::from),
+                server_node: existing.as_ref().map(WarpProfile::to_server_node),
                 error: Some(err),
             });
         }
     }
 }
 
-fn handle_warp_delete(state: &BridgeState, emit: &mut (dyn FnMut(BridgeEvent) + Send)) {
+async fn handle_warp_delete(state: &BridgeState, emit: &mut (dyn FnMut(BridgeEvent) + Send)) {
+    let warp = load_warp_profile(state.store.as_ref()).ok().flatten();
+    let (_, _, raw_health) = query_service_status(state.pipe.as_ref()).await;
+    if let Some(health) = raw_health {
+        let active_warp = match health {
+            TunnelHealthState::Connecting => true,
+            TunnelHealthState::Verifying(info)
+            | TunnelHealthState::Connected(info)
+            | TunnelHealthState::Unverified { info, .. } => is_active_warp_tunnel(&info, warp.as_ref()),
+            TunnelHealthState::Disconnected => false,
+        };
+        if active_warp {
+            emit(BridgeEvent::WarpUpdated {
+                warp: warp.as_ref().map(WarpSummary::from),
+                server_node: warp.as_ref().map(WarpProfile::to_server_node),
+                error: Some("Vui lòng ngắt kết nối Cloudflare WARP trước khi xóa hồ sơ.".to_owned()),
+            });
+            return;
+        }
+    }
+
     if let Err(err) = delete_warp_profile(state.store.as_ref()) {
         emit(BridgeEvent::WarpUpdated {
-            warp: None,
-            server_node: None,
+            warp: warp.as_ref().map(WarpSummary::from),
+            server_node: warp.as_ref().map(WarpProfile::to_server_node),
             error: Some(format!("Không thể xóa WARP: {err}")),
         });
         return;
@@ -1131,5 +1257,219 @@ mod tests {
         assert!(events
             .iter()
             .any(|e| matches!(e, BridgeEvent::LoginCaptchaRequired { .. })));
+    }
+
+    #[tokio::test]
+    async fn wrong_2fa_code_keeps_pending_session_for_retry() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            if let Ok((mut sock, _)) = listener.accept().await {
+                let mut buf = [0u8; 1024];
+                let _ = sock.read(&mut buf).await;
+                let body = r#"{"Code":8002,"Error":"Invalid 2FA code"}"#;
+                let resp = format!(
+                    "HTTP/1.1 422 Unprocessable Entity\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let store = Arc::new(MemoryStore::default());
+        let pipe = Arc::new(MockPipe::with_responses(vec![]));
+        let base = format!("http://{addr}");
+        let client = ProtonClient::with_endpoints(
+            store.clone(),
+            base.clone(),
+            vec![base.clone()],
+            format!("{base}/ip"),
+        );
+        let state = BridgeState::for_test(
+            store,
+            pipe,
+            std::env::temp_dir().join("ft_2fa_retry.json"),
+            Some(client),
+            None,
+        );
+        state.pending_2fa.lock().unwrap().insert(
+            "2fa-1".into(),
+            (
+                "user@proton.me".into(),
+                StoredAuthSession {
+                    uid: "u1".into(),
+                    access_token: "at".into(),
+                    refresh_token: "rt".into(),
+                    scopes: vec!["twofactor".into()],
+                },
+            ),
+        );
+
+        let mut events = Vec::new();
+        handle_command(
+            &state,
+            BridgeCommand::SrpLogin {
+                username: "user@proton.me".into(),
+                password: String::new(),
+                two_factor: "000000".into(),
+                pending_session_id: Some("2fa-1".into()),
+            },
+            &mut |ev| events.push(ev),
+        )
+        .await;
+
+        assert!(events.iter().any(|e| matches!(e, BridgeEvent::LoginError { .. })));
+        assert!(state.pending_2fa.lock().unwrap().contains_key("2fa-1"));
+    }
+
+    #[tokio::test]
+    async fn warp_delete_refused_while_warp_tunnel_active() {
+        let store = Arc::new(MemoryStore::default());
+        save_warp_profile(store.as_ref(), &sample_warp()).unwrap();
+        let pipe = Arc::new(MockPipe::with_responses(vec![Ok(ServiceResponse::Status(
+            TunnelHealthState::Connected(sample_tunnel("Cloudflare WARP (SIN)", "162.159.192.1")),
+        ))]));
+        let state = BridgeState::for_test(
+            store.clone(),
+            pipe,
+            std::env::temp_dir().join("ft_warp_del_busy.json"),
+            None,
+            None,
+        );
+
+        let mut events = Vec::new();
+        handle_command(&state, BridgeCommand::WarpDelete, &mut |ev| events.push(ev)).await;
+
+        assert!(load_warp_profile(store.as_ref()).unwrap().is_some());
+        assert!(events.iter().any(|e| matches!(
+            e,
+            BridgeEvent::WarpUpdated { error: Some(_), .. }
+        )));
+    }
+
+    #[tokio::test]
+    async fn logout_aborts_when_proton_disconnect_fails() {
+        let store = Arc::new(MemoryStore::default());
+        let sess = StoredAuthSession {
+            uid: "u1".into(),
+            access_token: "at".into(),
+            refresh_token: "rt".into(),
+            scopes: vec!["full".into()],
+        };
+        store.save_auth_session("user@proton.me", &sess).unwrap();
+        let pipe = Arc::new(MockPipe::with_responses(vec![
+            Ok(ServiceResponse::Status(TunnelHealthState::Connected(
+                sample_tunnel("SG-FREE#1", "1.2.3.4"),
+            ))),
+            Err(PipeError::Io("disconnect failed".into())),
+        ]));
+        let state = BridgeState::for_test(
+            store.clone(),
+            pipe,
+            std::env::temp_dir().join("ft_logout_fail.json"),
+            None,
+            None,
+        );
+
+        let mut events = Vec::new();
+        handle_command(&state, BridgeCommand::Logout, &mut |ev| events.push(ev)).await;
+
+        assert!(store.load_auth_session().unwrap().is_some());
+        assert!(events.iter().any(|e| matches!(e, BridgeEvent::Error { .. })));
+        assert!(!events.iter().any(|e| matches!(e, BridgeEvent::LoggedOut { .. })));
+    }
+
+    struct FailingConfigStore;
+    impl CredentialStore for FailingConfigStore {
+        fn get_password(&self, _: &str, _: &str) -> Result<Option<String>, StorageError> {
+            Err(StorageError::Credential("transient read failure".into()))
+        }
+        fn set_password(&self, _: &str, _: &str, _: &str) -> Result<(), StorageError> {
+            panic!("must not overwrite ClientConfig on read error");
+        }
+        fn delete_password(&self, _: &str, _: &str) -> Result<(), StorageError> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn update_ui_prefs_aborts_on_credential_read_error_without_clobbering() {
+        let store = Arc::new(FailingConfigStore);
+        let pipe = Arc::new(MockPipe::with_responses(vec![]));
+        let state = BridgeState::for_test(
+            store,
+            pipe,
+            std::env::temp_dir().join("ft_prefs_err.json"),
+            None,
+            None,
+        );
+        let mut events = Vec::new();
+        handle_command(
+            &state,
+            BridgeCommand::UpdateUiPrefs {
+                ui_theme: Some(UiThemeMode::Oled),
+                animations_enabled: None,
+            },
+            &mut |ev| events.push(ev),
+        )
+        .await;
+        assert!(events.iter().any(|e| matches!(e, BridgeEvent::Error { .. })));
+    }
+
+    #[tokio::test]
+    async fn refresh_status_uses_cached_public_ip_for_same_session() {
+        use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrd};
+
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_srv = Arc::clone(&hits);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                hits_srv.fetch_add(1, AtomicOrd::SeqCst);
+                let mut buf = [0u8; 1024];
+                let _ = sock.read(&mut buf).await;
+                let body = r#"{"ip":"198.51.100.42"}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let store = Arc::new(MemoryStore::default());
+        let info = sample_tunnel("SG-FREE#1", "1.2.3.4");
+        let pipe = Arc::new(MockPipe::with_responses(vec![
+            Ok(ServiceResponse::Status(TunnelHealthState::Connected(info.clone()))),
+            Ok(ServiceResponse::Status(TunnelHealthState::Connected(info))),
+        ]));
+        let base = format!("http://{addr}");
+        let client = ProtonClient::with_endpoints(
+            store.clone(),
+            base.clone(),
+            vec![base.clone()],
+            format!("{base}/ip"),
+        );
+        let state = BridgeState::for_test(
+            store,
+            pipe,
+            std::env::temp_dir().join("ft_ip_cache.json"),
+            Some(client),
+            None,
+        );
+
+        let mut ev1 = Vec::new();
+        handle_command(&state, BridgeCommand::RefreshStatus, &mut |e| ev1.push(e)).await;
+        let mut ev2 = Vec::new();
+        handle_command(&state, BridgeCommand::RefreshStatus, &mut |e| ev2.push(e)).await;
+
+        assert_eq!(hits.load(AtomicOrd::SeqCst), 1);
+        assert!(ev2.iter().any(|e| matches!(
+            e,
+            BridgeEvent::TunnelState(t) if t.live_public_ip.as_deref() == Some("198.51.100.42")
+        )));
     }
 }

@@ -7,6 +7,7 @@ import 'package:freeton_flutter/bridge/models.dart';
 import 'package:freeton_flutter/state/app_controller.dart';
 import 'package:freeton_flutter/theme/freeton_theme.dart';
 import 'package:freeton_flutter/ui/accounts_sheet.dart';
+import 'package:freeton_flutter/ui/app_shell.dart';
 import 'package:freeton_flutter/ui/login_screen.dart';
 import 'package:freeton_flutter/ui/server_drawer_screen.dart';
 import 'package:freeton_flutter/ui/settings_sheet.dart';
@@ -20,6 +21,9 @@ class _ScreenTestTransport implements BridgeTransport {
 
   @override
   Future<void> start() async {}
+
+  @override
+  Future<void> restart() async {}
 
   @override
   Future<void> send(Map<String, dynamic> command) async => sent.add(command);
@@ -189,6 +193,34 @@ void main() {
     await tester.tap(find.widgetWithText(OutlinedButton, 'Đăng xuất'));
     await tester.pump();
     expect(t.sent.any((c) => c['type'] == 'logout'), isTrue);
+    await tester.runAsync(ctrl.disposeController);
+  });
+
+  testWidgets('LoginScreen allows resetting 2FA state and AppShell displays and restarts on bridge error', (tester) async {
+    final t = _ScreenTestTransport();
+    final ctrl = await _seededController(t, loggedIn: false);
+
+    await tester.pumpWidget(_wrap(AppShell(controller: ctrl), ctrl));
+    await tester.pump();
+
+    t.emit(const LoginNeedsTwoFactorEvent(account: 'a@proton.me', pendingSessionId: '2fa-1'));
+    await tester.pump();
+    await tester.pump();
+    final resetBtn = find.text('Đổi tài khoản / Nhập lại');
+    expect(resetBtn, findsOneWidget);
+    await tester.ensureVisible(resetBtn);
+    await tester.tap(resetBtn);
+    await tester.pump();
+    expect(ctrl.needsTwoFactor, isFalse);
+
+    t.emit(const BridgeErrorEvent(command: 'process', message: 'Cầu nối bị dừng'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.textContaining('Cầu nối bị dừng'), findsOneWidget);
+    expect(find.text('Khởi động lại'), findsOneWidget);
+    await tester.tap(find.text('Khởi động lại'));
+    await tester.pump();
+    expect(t.sent.where((c) => c['type'] == 'init').length, greaterThanOrEqualTo(2));
     await tester.runAsync(ctrl.disposeController);
   });
 }

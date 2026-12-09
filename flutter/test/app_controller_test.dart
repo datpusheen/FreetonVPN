@@ -17,6 +17,9 @@ class FakeBridgeTransport implements BridgeTransport {
   Future<void> start() async {}
 
   @override
+  Future<void> restart() async {}
+
+  @override
   Future<void> send(Map<String, dynamic> command) async {
     sentCommands.add(command);
   }
@@ -150,6 +153,84 @@ void main() {
 
     await Future<void>.delayed(const Duration(milliseconds: 1150));
     expect(ctrl.sessionDuration.inSeconds, greaterThanOrEqualTo(initialSec + 1));
+    await ctrl.disposeController();
+  });
+
+  test('BridgeErrorEvent resets busy flags and surfaces lastErrorMessage', () async {
+    final transport = FakeBridgeTransport();
+    final ctrl = AppController(transport, enablePolling: false);
+    await ctrl.initialize();
+
+    await ctrl.scanServers();
+    expect(ctrl.isScanning, isTrue);
+
+    transport.emit(const BridgeErrorEvent(command: 'process', message: 'bridge crashed'));
+    await Future<void>.delayed(Duration.zero);
+
+    expect(ctrl.isScanning, isFalse);
+    expect(ctrl.lastErrorMessage, 'bridge crashed');
+    expect(ctrl.lastErrorCommand, 'process');
+    await ctrl.disposeController();
+  });
+
+  test('WarpUpdatedEvent with error preserves existing warp profile', () async {
+    final transport = FakeBridgeTransport();
+    final ctrl = AppController(transport, enablePolling: false);
+    await ctrl.initialize();
+    transport.emit(
+      const InitStateEvent(
+        isLoggedIn: false,
+        account: null,
+        uiTheme: FreetonThemeMode.teal,
+        animationsEnabled: true,
+        windowsAccentRgb: null,
+        userLocation: UserLocation(country: 'VN', lat: 21.0, lon: 105.8),
+        servers: [],
+        warp: WarpSummary(displayBrand: 'Cloudflare WARP', isWarpPlus: false, accountId: 'w1'),
+        serviceHealth: ServiceHealth(healthy: true),
+        tunnelState: TunnelState(status: TunnelStatus.disconnected),
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    transport.emit(const WarpUpdatedEvent(warp: null, serverNode: null, error: 'network error'));
+    await Future<void>.delayed(Duration.zero);
+
+    expect(ctrl.warp?.accountId, 'w1');
+    expect(ctrl.lastErrorMessage, 'network error');
+    await ctrl.disposeController();
+  });
+
+  test('refreshStatus skipped while connecting or disconnecting and ScanNeedsLogin clears isLoggedIn with WARP', () async {
+    final transport = FakeBridgeTransport();
+    final ctrl = AppController(transport, enablePolling: false);
+    await ctrl.initialize();
+    transport.emit(
+      const InitStateEvent(
+        isLoggedIn: true,
+        account: 'u@proton.me',
+        uiTheme: FreetonThemeMode.teal,
+        animationsEnabled: true,
+        windowsAccentRgb: null,
+        userLocation: UserLocation(country: 'VN', lat: 21.0, lon: 105.8),
+        servers: [ServerNode(name: 'SG-1', country: 'SG')],
+        warp: WarpSummary(displayBrand: 'Cloudflare WARP', isWarpPlus: false, accountId: 'w1'),
+        serviceHealth: ServiceHealth(healthy: true),
+        tunnelState: TunnelState(status: TunnelStatus.disconnected),
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    await ctrl.toggleVpn();
+    expect(ctrl.tunnelState.isConnecting, isTrue);
+    final countBefore = transport.sentCommands.length;
+    await ctrl.refreshStatus();
+    expect(transport.sentCommands.length, countBefore);
+
+    transport.emit(const ScanNeedsLoginEvent(message: 'expired'));
+    await Future<void>.delayed(Duration.zero);
+    expect(ctrl.isLoggedIn, isFalse);
+    expect(ctrl.activeAccount, isNull);
     await ctrl.disposeController();
   });
 }

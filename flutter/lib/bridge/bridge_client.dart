@@ -7,6 +7,7 @@ import 'package:freeton_flutter/bridge/models.dart';
 abstract class BridgeTransport {
   Stream<BridgeEvent> get events;
   Future<void> start();
+  Future<void> restart() async {}
   Future<void> send(Map<String, dynamic> command);
   Future<void> dispose();
 }
@@ -106,6 +107,7 @@ class ProcessBridgeClient implements BridgeTransport {
     _stdoutSub = parseNdjsonStream(
       proc.stdout,
       onExit: () {
+        _process = null;
         if (_disposing) return null;
         return const BridgeErrorEvent(
           command: 'process',
@@ -129,11 +131,50 @@ class ProcessBridgeClient implements BridgeTransport {
   }
 
   @override
+  Future<void> restart() async {
+    await _stdoutSub?.cancel();
+    await _stderrSub?.cancel();
+    final proc = _process;
+    _process = null;
+    if (proc != null) {
+      try {
+        await proc.stdin.close();
+      } catch (_) {}
+      proc.kill();
+    }
+    _disposing = false;
+    await start();
+  }
+
+  @override
   Future<void> send(Map<String, dynamic> command) async {
     final proc = _process;
-    if (proc == null) return;
-    proc.stdin.writeln(jsonEncode(command));
-    await proc.stdin.flush();
+    final cmdName = command['type']?.toString();
+    if (proc == null) {
+      if (!_eventsController.isClosed) {
+        _eventsController.add(
+          BridgeErrorEvent(
+            command: cmdName ?? 'process',
+            message: 'Tiến trình cầu nối freeton-bridge chưa sẵn sàng.',
+          ),
+        );
+      }
+      return;
+    }
+    try {
+      proc.stdin.writeln(jsonEncode(command));
+      await proc.stdin.flush();
+    } catch (err) {
+      _process = null;
+      if (!_eventsController.isClosed) {
+        _eventsController.add(
+          BridgeErrorEvent(
+            command: 'process',
+            message: 'Không thể gửi lệnh tới freeton-bridge: $err',
+          ),
+        );
+      }
+    }
   }
 
   @override
