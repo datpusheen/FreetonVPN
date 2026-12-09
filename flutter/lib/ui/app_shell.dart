@@ -1,0 +1,214 @@
+import 'package:flutter/material.dart';
+import 'package:freeton_flutter/state/app_controller.dart';
+import 'package:freeton_flutter/ui/home_screen.dart';
+import 'package:window_manager/window_manager.dart';
+
+class AppShell extends StatefulWidget {
+  const AppShell({
+    super.key,
+    required this.controller,
+    this.loginBuilder,
+    this.drawerBuilder,
+    this.onOpenSettings,
+    this.onOpenAccounts,
+  });
+
+  final AppController controller;
+  final WidgetBuilder? loginBuilder;
+  final WidgetBuilder? drawerBuilder;
+  final VoidCallback? onOpenSettings;
+  final VoidCallback? onOpenAccounts;
+
+  @override
+  State<AppShell> createState() => _AppShellState();
+}
+
+class _AppShellState extends State<AppShell> with SingleTickerProviderStateMixin {
+  final _navKey = GlobalKey<NavigatorState>();
+  late final AnimationController _spinCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _spinCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    );
+    widget.controller.addListener(_syncSpin);
+  }
+
+  void _syncSpin() {
+    if (widget.controller.isScanning && widget.controller.animationsEnabled) {
+      if (!_spinCtrl.isAnimating) _spinCtrl.repeat();
+    } else if (_spinCtrl.isAnimating) {
+      _spinCtrl.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_syncSpin);
+    _spinCtrl.dispose();
+    super.dispose();
+  }
+
+  void _openDrawer() {
+    final nav = _navKey.currentState;
+    if (nav == null || widget.drawerBuilder == null) return;
+    nav.push(MaterialPageRoute<void>(builder: widget.drawerBuilder!));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return ListenableBuilder(
+      listenable: widget.controller,
+      builder: (context, _) {
+        final ctrl = widget.controller;
+        return Scaffold(
+          backgroundColor: scheme.surface,
+          body: Column(
+            children: [
+              SizedBox(
+                height: 48,
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 14, right: 6),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: DragToMoveArea(
+                          child: Row(
+                            children: [
+                              Image.asset(
+                                'assets/logo.png',
+                                width: 26,
+                                height: 26,
+                                errorBuilder: (_, __, ___) => Icon(
+                                  Icons.shield_rounded,
+                                  size: 24,
+                                  color: scheme.primary,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Freeton VPN',
+                                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                                          fontWeight: FontWeight.w700,
+                                          height: 1.1,
+                                        ),
+                                  ),
+                                  Text(
+                                    'by pishun',
+                                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                                          color: scheme.onSurfaceVariant,
+                                          fontSize: 10,
+                                          height: 1.1,
+                                        ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Quét lại danh sách máy chủ',
+                        onPressed: ctrl.isScanning ? null : ctrl.scanServers,
+                        iconSize: 20,
+                        visualDensity: VisualDensity.compact,
+                        icon: RotationTransition(
+                          turns: _spinCtrl,
+                          child: Icon(
+                            Icons.refresh_rounded,
+                            color: ctrl.isScanning ? scheme.primary : scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Tài khoản & Nguồn VPN',
+                        onPressed: widget.onOpenAccounts,
+                        iconSize: 20,
+                        visualDensity: VisualDensity.compact,
+                        icon: Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            Icon(
+                              Icons.person_outline_rounded,
+                              color: ctrl.hasAnyProvider
+                                  ? scheme.onSurface
+                                  : scheme.onSurfaceVariant,
+                            ),
+                            if (ctrl.hasAnyProvider)
+                              Positioned(
+                                right: -1,
+                                top: -1,
+                                child: Container(
+                                  width: 7,
+                                  height: 7,
+                                  decoration: BoxDecoration(
+                                    color: scheme.primary,
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Cài đặt giao diện',
+                        onPressed: widget.onOpenSettings,
+                        iconSize: 20,
+                        visualDensity: VisualDensity.compact,
+                        icon: Icon(
+                          Icons.settings_outlined,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Thu nhỏ',
+                        onPressed: () => windowManager.minimize(),
+                        iconSize: 18,
+                        visualDensity: VisualDensity.compact,
+                        icon: Icon(
+                          Icons.remove_rounded,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Đóng',
+                        onPressed: () => windowManager.close(),
+                        iconSize: 18,
+                        visualDensity: VisualDensity.compact,
+                        icon: Icon(
+                          Icons.close_rounded,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Expanded(
+                child: !ctrl.canEnterHome && widget.loginBuilder != null
+                    ? widget.loginBuilder!(context)
+                    : Navigator(
+                        key: _navKey,
+                        onGenerateRoute: (_) => MaterialPageRoute<void>(
+                          builder: (_) => HomeScreen(
+                            controller: ctrl,
+                            onOpenDrawer: _openDrawer,
+                          ),
+                        ),
+                      ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
