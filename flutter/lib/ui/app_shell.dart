@@ -1,7 +1,12 @@
+// ignore_for_file: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:freeton_flutter/state/app_controller.dart';
+import 'package:freeton_flutter/ui/accounts_sheet.dart';
 import 'package:freeton_flutter/ui/home_screen.dart';
-import 'package:window_manager/window_manager.dart';
+import 'package:freeton_flutter/ui/login_screen.dart';
+import 'package:freeton_flutter/ui/server_drawer_screen.dart';
+import 'package:freeton_flutter/ui/settings_sheet.dart';
+import 'package:window_manager/legacy.dart';
 
 class AppShell extends StatefulWidget {
   const AppShell({
@@ -54,8 +59,36 @@ class _AppShellState extends State<AppShell> with SingleTickerProviderStateMixin
 
   void _openDrawer() {
     final nav = _navKey.currentState;
-    if (nav == null || widget.drawerBuilder == null) return;
-    nav.push(MaterialPageRoute<void>(builder: widget.drawerBuilder!));
+    if (nav == null) return;
+    final builder = widget.drawerBuilder ??
+        (_) => ServerDrawerScreen(controller: widget.controller);
+    nav.push(MaterialPageRoute<void>(builder: builder));
+  }
+
+  void _openSettings() {
+    if (widget.onOpenSettings != null) {
+      widget.onOpenSettings!();
+      return;
+    }
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => SettingsSheet(controller: widget.controller),
+    );
+  }
+
+  void _openAccounts() {
+    if (widget.onOpenAccounts != null) {
+      widget.onOpenAccounts!();
+      return;
+    }
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => AccountsSheet(controller: widget.controller),
+    );
   }
 
   @override
@@ -83,7 +116,7 @@ class _AppShellState extends State<AppShell> with SingleTickerProviderStateMixin
                                 'assets/logo.png',
                                 width: 26,
                                 height: 26,
-                                errorBuilder: (_, __, ___) => Icon(
+                                errorBuilder: (_, _, _) => Icon(
                                   Icons.shield_rounded,
                                   size: 24,
                                   color: scheme.primary,
@@ -130,7 +163,7 @@ class _AppShellState extends State<AppShell> with SingleTickerProviderStateMixin
                       ),
                       IconButton(
                         tooltip: 'Tài khoản & Nguồn VPN',
-                        onPressed: widget.onOpenAccounts,
+                        onPressed: _openAccounts,
                         iconSize: 20,
                         visualDensity: VisualDensity.compact,
                         icon: Stack(
@@ -160,7 +193,7 @@ class _AppShellState extends State<AppShell> with SingleTickerProviderStateMixin
                       ),
                       IconButton(
                         tooltip: 'Cài đặt giao diện',
-                        onPressed: widget.onOpenSettings,
+                        onPressed: _openSettings,
                         iconSize: 20,
                         visualDensity: VisualDensity.compact,
                         icon: Icon(
@@ -193,8 +226,10 @@ class _AppShellState extends State<AppShell> with SingleTickerProviderStateMixin
                 ),
               ),
               Expanded(
-                child: !ctrl.canEnterHome && widget.loginBuilder != null
-                    ? widget.loginBuilder!(context)
+                child: !ctrl.canEnterHome
+                    ? (widget.loginBuilder != null
+                        ? widget.loginBuilder!(context)
+                        : LoginScreen(controller: ctrl))
                     : Navigator(
                         key: _navKey,
                         onGenerateRoute: (_) => MaterialPageRoute<void>(

@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:freeton_flutter/bridge/models.dart';
 import 'package:freeton_flutter/globe/globe_data.dart';
 import 'package:freeton_flutter/state/app_controller.dart';
 import 'package:freeton_flutter/theme/freeton_theme.dart';

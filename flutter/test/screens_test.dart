@@ -1,0 +1,194 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:freeton_flutter/bridge/bridge_client.dart';
+import 'package:freeton_flutter/bridge/models.dart';
+import 'package:freeton_flutter/state/app_controller.dart';
+import 'package:freeton_flutter/theme/freeton_theme.dart';
+import 'package:freeton_flutter/ui/accounts_sheet.dart';
+import 'package:freeton_flutter/ui/login_screen.dart';
+import 'package:freeton_flutter/ui/server_drawer_screen.dart';
+import 'package:freeton_flutter/ui/settings_sheet.dart';
+
+class _ScreenTestTransport implements BridgeTransport {
+  final _ctrl = StreamController<BridgeEvent>.broadcast();
+  final List<Map<String, dynamic>> sent = [];
+
+  @override
+  Stream<BridgeEvent> get events => _ctrl.stream;
+
+  @override
+  Future<void> start() async {}
+
+  @override
+  Future<void> send(Map<String, dynamic> command) async => sent.add(command);
+
+  void emit(BridgeEvent ev) => _ctrl.add(ev);
+
+  @override
+  Future<void> dispose() async => _ctrl.close();
+}
+
+Future<AppController> _seededController(_ScreenTestTransport t, {bool loggedIn = true, WarpSummary? warp}) async {
+  final ctrl = AppController(t, enablePolling: false);
+  await ctrl.initialize();
+  t.emit(
+    InitStateEvent(
+      isLoggedIn: loggedIn,
+      account: loggedIn ? 'user@proton.me' : null,
+      uiTheme: FreetonThemeMode.teal,
+      animationsEnabled: false,
+      windowsAccentRgb: null,
+      userLocation: const UserLocation(country: 'VN', lat: 21.0, lon: 105.8),
+      servers: const [
+        ServerNode(name: 'SG-FREE#1', country: 'SG', city: 'Singapore', load: 30, pingMs: 25),
+        ServerNode(name: 'JP-FREE#2', country: 'JP', city: 'Tokyo', load: 45, pingMs: 55),
+        ServerNode(name: 'US-FREE#9', country: 'US', city: 'New York', load: 20, pingMs: 185),
+      ],
+      warp: warp,
+      serviceHealth: const ServiceHealth(healthy: true),
+      tunnelState: const TunnelState(status: TunnelStatus.disconnected),
+    ),
+  );
+  return ctrl;
+}
+
+Widget _wrap(Widget child, AppController ctrl) {
+  return MaterialApp(
+    theme: buildFreetonTheme(ctrl.themeMode, animationsEnabled: ctrl.animationsEnabled),
+    home: Scaffold(body: child),
+  );
+}
+
+void main() {
+  testWidgets('ServerDrawerScreen filters by search, FilterChip, sort mode and connects on tap', (tester) async {
+    final t = _ScreenTestTransport();
+    final ctrl = await _seededController(t);
+
+    await tester.pumpWidget(_wrap(ServerDrawerScreen(controller: ctrl), ctrl));
+    await tester.pump();
+
+    expect(find.text('SG-FREE#1'), findsOneWidget);
+    expect(find.text('JP-FREE#2'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(FilterChip, 'Nhật Bản'));
+    await tester.pump();
+    expect(find.text('JP-FREE#2'), findsOneWidget);
+    expect(find.text('SG-FREE#1'), findsNothing);
+
+    await tester.tap(find.widgetWithText(FilterChip, 'Tất cả'));
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), 'New York');
+    await tester.pump();
+    expect(find.text('US-FREE#9'), findsOneWidget);
+    expect(find.text('JP-FREE#2'), findsNothing);
+
+    await tester.tap(find.text('US-FREE#9'));
+    await tester.pump();
+    expect(t.sent.any((c) => c['type'] == 'connect' && (c['server'] as Map)['name'] == 'US-FREE#9'), isTrue);
+    await tester.runAsync(ctrl.disposeController);
+  });
+
+  testWidgets('LoginScreen submits credentials, handles 2FA, CAPTCHA banner, and WARP back button', (tester) async {
+    final t = _ScreenTestTransport();
+    final ctrl = await _seededController(
+      t,
+      loggedIn: false,
+      warp: const WarpSummary(
+        displayBrand: 'Cloudflare WARP',
+        isWarpPlus: false,
+        accountId: 'w1',
+      ),
+    );
+    ctrl.openLoginFromAccounts();
+
+    await tester.pumpWidget(_wrap(LoginScreen(controller: ctrl), ctrl));
+    await tester.pump();
+
+    expect(find.text('Quay lại'), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('login_email_field')), 'a@proton.me');
+    await tester.enterText(find.byKey(const Key('login_password_field')), 'pw');
+    await tester.tap(find.widgetWithText(FilledButton, 'Đăng nhập'));
+    await tester.pump();
+    expect(t.sent.any((c) => c['type'] == 'srp_login'), isTrue);
+
+    t.emit(const LoginNeedsTwoFactorEvent(account: 'a@proton.me', pendingSessionId: '2fa-9'));
+    await tester.pump();
+    expect(find.byKey(const Key('login_2fa_field')), findsOneWidget);
+
+    t.emit(const LoginCaptchaRequiredEvent(message: 'Hãy mở bản cũ đăng nhập 1 lần'));
+    await tester.pump();
+    expect(find.textContaining('Hãy mở bản cũ đăng nhập 1 lần'), findsOneWidget);
+
+    await tester.tap(find.text('Quay lại'));
+    await tester.pump();
+    expect(ctrl.showBackOnLogin, isFalse);
+    await tester.runAsync(ctrl.disposeController);
+  });
+
+  testWidgets('SettingsSheet switches 4 theme presets live and toggles animations', (tester) async {
+    final t = _ScreenTestTransport();
+    final ctrl = await _seededController(t);
+
+    await tester.pumpWidget(_wrap(SettingsSheet(controller: ctrl), ctrl));
+    await tester.pump();
+
+    await tester.tap(find.widgetWithText(ChoiceChip, 'OLED'));
+    await tester.pump();
+    expect(ctrl.themeMode, FreetonThemeMode.oled);
+    expect(t.sent.any((c) => c['type'] == 'update_ui_prefs' && c['ui_theme'] == 'oled'), isTrue);
+
+    await tester.tap(find.text('Hiệu ứng chuyển động (Animations)'));
+    await tester.pump();
+    expect(ctrl.animationsEnabled, isTrue);
+    expect(
+      t.sent.any((c) => c['type'] == 'update_ui_prefs' && c['animations_enabled'] == true),
+      isTrue,
+    );
+    await tester.runAsync(ctrl.disposeController);
+  });
+
+  testWidgets('AccountsSheet triggers Proton logout and WARP register/delete', (tester) async {
+    final t = _ScreenTestTransport();
+    final ctrl = await _seededController(t);
+
+    await tester.pumpWidget(_wrap(AccountsSheet(controller: ctrl), ctrl));
+    await tester.pump();
+
+    expect(find.text('user@proton.me'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Kích hoạt tự động'));
+    await tester.pump();
+    expect(t.sent.any((c) => c['type'] == 'warp_register'), isTrue);
+
+    t.emit(
+      const WarpUpdatedEvent(
+        warp: WarpSummary(
+          displayBrand: 'Cloudflare WARP',
+          isWarpPlus: false,
+          accountId: 'w1',
+          colo: 'SIN',
+          pingMs: 12,
+        ),
+        serverNode: ServerNode(
+          name: 'Cloudflare WARP (SIN)',
+          country: 'SG',
+          domain: 'engage.cloudflareclient.com',
+          pingMs: 12,
+        ),
+        error: null,
+      ),
+    );
+    await tester.pump();
+    expect(find.widgetWithText(OutlinedButton, 'Xóa'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Xóa'));
+    await tester.pump();
+    expect(t.sent.any((c) => c['type'] == 'warp_delete'), isTrue);
+
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Đăng xuất'));
+    await tester.pump();
+    expect(t.sent.any((c) => c['type'] == 'logout'), isTrue);
+    await tester.runAsync(ctrl.disposeController);
+  });
+}

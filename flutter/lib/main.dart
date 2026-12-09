@@ -1,9 +1,10 @@
+// ignore_for_file: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:freeton_flutter/bridge/bridge_client.dart';
 import 'package:freeton_flutter/state/app_controller.dart';
 import 'package:freeton_flutter/theme/freeton_theme.dart';
 import 'package:freeton_flutter/ui/app_shell.dart';
-import 'package:window_manager/window_manager.dart';
+import 'package:window_manager/legacy.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
