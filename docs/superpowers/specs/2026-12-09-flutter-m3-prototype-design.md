@@ -1,6 +1,6 @@
 # Freeton VPN — Flutter Material 3 Core Prototype Design
 
-**Status:** Draft (Awaiting Approval)  
+**Status:** Approved  
 **Date:** 2026-12-09  
 **Branch:** `exp/flutter-m3`
 
@@ -48,7 +48,7 @@ The user wants a **low-commitment prototype on an isolated branch (`exp/flutter-
 
 - **Target OS:** Windows 10/11 x64.
 - **Installed Tooling:** Rust stable (`cargo`/`rustc`), Visual Studio 2022 BuildTools (`MSVC 14.44` + `CMake`).
-- **Missing Prerequisite (`our call`):** Flutter SDK is not currently installed on the machine. During implementation setup, install the official Flutter stable Windows SDK to `C:\src\flutter` and add `C:\src\flutter\bin` to the user `PATH`, verifying `flutter doctor` passes for Windows desktop development.
+- **Missing Prerequisite (user preference):** Flutter SDK is not currently installed on the machine. During implementation setup, install the official Flutter stable Windows SDK to `E:\flutter` and add `E:\flutter\bin` to the user `PATH`, verifying `flutter doctor` passes for Windows desktop development.
 - **`FreetonVPNService` Dependency:** Real VPN tunneling depends on the already-installed privileged Windows service `FreetonVPNService` listening on `\\.\pipe\FreetonVPNService`. If the service is stopped or not installed, the Flutter app must still launch, show an M3 warning card, and allow login, server browsing, globe interaction, and theme switching without crashing.
 - **CAPTCHA Fallback (`our call`):** Because WebView2 CAPTCHA is out of scope for this prototype, if a fresh Proton SRP login returns `LoginOutcome::NeedsHumanVerification` (Proton API code `9001`), `freeton-bridge` returns a structured `login_captcha_required` event telling the user to sign in once via the existing `egui` Freeton VPN app—whose saved session in Windows Credential Manager (`proton-node-checker` / `active-account`) is shared automatically with `freeton-bridge`.
 - **Single-Run Discipline (`our call`):** The prototype does not create the `Local\FreetonVPN_SingleInstance` mutex, allowing the user to run the existing `egui` app and Flutter prototype separately for comparison (though both should not attempt to toggle the single `FreetonVPNService` tunnel simultaneously).
