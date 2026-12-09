@@ -1,0 +1,361 @@
+import 'dart:async';
+import 'dart:ui';
+
+import 'package:flutter/foundation.dart';
+import 'package:freeton_flutter/bridge/bridge_client.dart';
+import 'package:freeton_flutter/bridge/models.dart';
+import 'package:freeton_flutter/theme/freeton_theme.dart';
+
+enum ServerSortMode {
+  best('Tối ưu'),
+  ping('Ping'),
+  load('Tải'),
+  name('A-Z');
+
+  const ServerSortMode(this.label);
+  final String label;
+}
+
+class AppController extends ChangeNotifier {
+  AppController(this._transport, {this.enablePolling = true});
+
+  final BridgeTransport _transport;
+  final bool enablePolling;
+
+  StreamSubscription<BridgeEvent>? _sub;
+  Timer? _pollTimer;
+  Timer? _sessionTimer;
+
+  bool initialized = false;
+  bool isLoggedIn = false;
+  String? activeAccount;
+  FreetonThemeMode themeMode = FreetonThemeMode.teal;
+  bool animationsEnabled = true;
+  Color? windowsAccent;
+  UserLocation userLocation = const UserLocation(country: 'VN', lat: 21.0278, lon: 105.8342);
+  List<ServerNode> servers = const [];
+  ServerNode? selectedServer;
+  WarpSummary? warp;
+  bool warpBusy = false;
+  ServiceHealth serviceHealth = const ServiceHealth(healthy: true);
+  TunnelState tunnelState = const TunnelState(status: TunnelStatus.disconnected);
+  Duration sessionDuration = Duration.zero;
+
+  bool isScanning = false;
+  String? scanStatusText;
+  bool isLoggingIn = false;
+  bool needsTwoFactor = false;
+  String? _pendingSessionId;
+  String? loginStatusText;
+  NoticeLevel loginStatusLevel = NoticeLevel.info;
+  String? loginErrorTitle;
+  String? loginErrorMessage;
+  String? loginCaptchaMessage;
+  String? lastErrorMessage;
+  bool _manualLoginScreen = false;
+
+  bool get hasAnyProvider => isLoggedIn || warp != null;
+  bool get canEnterHome => hasAnyProvider && !_manualLoginScreen;
+  bool get showBackOnLogin => hasAnyProvider && _manualLoginScreen;
+
+  Future<void> initialize() async {
+    _sub = _transport.events.listen(_handleEvent);
+    await _transport.start();
+    await _transport.send(const {'type': 'init'});
+    if (enablePolling) {
+      _pollTimer = Timer.periodic(
+        const Duration(milliseconds: 3500),
+        (_) => refreshStatus(),
+      );
+    }
+  }
+
+  void _handleEvent(BridgeEvent event) {
+    switch (event) {
+      case InitStateEvent():
+        initialized = true;
+        isLoggedIn = event.isLoggedIn;
+        activeAccount = event.account;
+        themeMode = event.uiTheme;
+        animationsEnabled = event.animationsEnabled;
+        windowsAccent = event.windowsAccentColor;
+        userLocation = event.userLocation;
+        servers = event.servers;
+        warp = event.warp;
+        serviceHealth = event.serviceHealth;
+        _updateTunnelState(event.tunnelState);
+        selectedServer ??= bestServer(servers);
+        if (isLoggedIn && servers.isEmpty) {
+          scanServers();
+        }
+      case ServiceHealthEvent():
+        serviceHealth = ServiceHealth(healthy: event.healthy, error: event.error);
+      case TunnelStateEvent():
+        _updateTunnelState(event.tunnelState);
+      case LoginStatusEvent():
+        loginStatusText = event.text;
+        loginStatusLevel = event.level;
+      case LoginNeedsTwoFactorEvent():
+        isLoggingIn = false;
+        needsTwoFactor = true;
+        _pendingSessionId = event.pendingSessionId;
+        loginStatusText = 'Tài khoản ${event.account} yêu cầu mã xác thực 2 bước (2FA).';
+        loginStatusLevel = NoticeLevel.warning;
+      case LoginSuccessEvent():
+        isLoggingIn = false;
+        needsTwoFactor = false;
+        _pendingSessionId = null;
+        isLoggedIn = true;
+        activeAccount = event.account;
+        _manualLoginScreen = false;
+        loginErrorTitle = null;
+        loginErrorMessage = null;
+        loginCaptchaMessage = null;
+        loginStatusText = null;
+        scanServers();
+      case LoginCaptchaRequiredEvent():
+        isLoggingIn = false;
+        loginCaptchaMessage = event.message;
+        loginErrorTitle = 'Cần xác minh CAPTCHA';
+        loginErrorMessage = event.message;
+      case LoginErrorEvent():
+        isLoggingIn = false;
+        loginErrorTitle = event.title;
+        loginErrorMessage = event.message;
+        loginStatusText = event.message;
+        loginStatusLevel = NoticeLevel.error;
+      case LoggedOutEvent():
+        isLoggedIn = false;
+        activeAccount = null;
+        needsTwoFactor = false;
+        _pendingSessionId = null;
+        servers = event.servers;
+        selectedServer = bestServer(servers);
+        _manualLoginScreen = false;
+      case ScanProgressEvent():
+        isScanning = true;
+        scanStatusText = event.text;
+      case ScanCompleteEvent():
+        isScanning = false;
+        scanStatusText = event.warning;
+        servers = event.servers;
+        if (event.userLocation != null) {
+          userLocation = event.userLocation!;
+        }
+        if (selectedServer == null || !servers.any((s) => s.name == selectedServer!.name)) {
+          selectedServer = bestServer(servers);
+        } else {
+          selectedServer = servers.firstWhere((s) => s.name == selectedServer!.name);
+        }
+      case ScanNeedsLoginEvent():
+        isScanning = false;
+        scanStatusText = event.message;
+        if (!hasAnyProvider) {
+          isLoggedIn = false;
+        }
+      case ScanErrorEvent():
+        isScanning = false;
+        scanStatusText = event.message;
+        lastErrorMessage = event.message;
+      case PrefsUpdatedEvent():
+        themeMode = event.uiTheme;
+        animationsEnabled = event.animationsEnabled;
+      case WarpUpdatedEvent():
+        warpBusy = false;
+        warp = event.warp;
+        if (event.error != null) {
+          lastErrorMessage = event.error;
+        } else if (event.serverNode != null) {
+          final updated = servers.where((s) => !s.isWarp).toList()..add(event.serverNode!);
+          servers = updated;
+          selectedServer ??= event.serverNode;
+        } else {
+          servers = servers.where((s) => !s.isWarp).toList();
+          if (selectedServer?.isWarp == true) {
+            selectedServer = bestServer(servers);
+          }
+        }
+      case BridgeErrorEvent():
+        lastErrorMessage = event.message;
+    }
+    notifyListeners();
+  }
+
+  void _updateTunnelState(TunnelState next) {
+    tunnelState = next;
+    _sessionTimer?.cancel();
+    _sessionTimer = null;
+    if (next.isVerified && next.activeTunnel != null) {
+      _recomputeSessionDuration();
+      _sessionTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+        _recomputeSessionDuration();
+        notifyListeners();
+      });
+    } else {
+      sessionDuration = Duration.zero;
+    }
+  }
+
+  void _recomputeSessionDuration() {
+    final started = tunnelState.activeTunnel?.connectedAtUnix ?? 0;
+    if (started <= 0) {
+      sessionDuration = Duration.zero;
+      return;
+    }
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final secs = (now - started).clamp(0, 86400 * 365);
+    sessionDuration = Duration(seconds: secs);
+  }
+
+  static double scoreServer(ServerNode node) {
+    final ping = (node.pingMs != null && node.pingMs!.isFinite && node.pingMs! >= 0)
+        ? node.pingMs!
+        : 9999.0;
+    final load = (node.load != null && node.load!.isFinite) ? node.load! : 50.0;
+    return (ping * 0.7) + (load * 0.8);
+  }
+
+  static ServerNode? bestServer(List<ServerNode> list) {
+    if (list.isEmpty) return null;
+    final sorted = List<ServerNode>.from(list)
+      ..sort((a, b) => scoreServer(a).compareTo(scoreServer(b)));
+    return sorted.first;
+  }
+
+  List<ServerNode> filteredServers({
+    String query = '',
+    String? countryCode,
+    ServerSortMode sortMode = ServerSortMode.best,
+  }) {
+    final q = query.trim().toLowerCase();
+    final c = countryCode?.trim().toUpperCase();
+    final out = servers.where((s) {
+      if (c != null && c.isNotEmpty && s.country.toUpperCase() != c) {
+        return false;
+      }
+      if (q.isEmpty) return true;
+      return s.name.toLowerCase().contains(q) ||
+          s.city.toLowerCase().contains(q) ||
+          s.country.toLowerCase().contains(q) ||
+          s.domain.toLowerCase().contains(q);
+    }).toList();
+
+    out.sort((a, b) {
+      return switch (sortMode) {
+        ServerSortMode.best => scoreServer(a).compareTo(scoreServer(b)),
+        ServerSortMode.ping => ((a.pingMs ?? 9999.0)).compareTo(b.pingMs ?? 9999.0),
+        ServerSortMode.load => ((a.load ?? 999.0)).compareTo(b.load ?? 999.0),
+        ServerSortMode.name => a.name.compareTo(b.name),
+      };
+    });
+    return out;
+  }
+
+  Future<void> login(String username, String password, String twoFactor) async {
+    isLoggingIn = true;
+    loginErrorTitle = null;
+    loginErrorMessage = null;
+    loginCaptchaMessage = null;
+    notifyListeners();
+    await _transport.send({
+      'type': 'srp_login',
+      'username': username,
+      'password': password,
+      'two_factor': twoFactor,
+      'pending_session_id': _pendingSessionId,
+    });
+  }
+
+  void openLoginFromAccounts() {
+    _manualLoginScreen = true;
+    notifyListeners();
+  }
+
+  void closeLoginOverride() {
+    _manualLoginScreen = false;
+    notifyListeners();
+  }
+
+  Future<void> logout() async {
+    await _transport.send(const {'type': 'logout'});
+  }
+
+  Future<void> scanServers() async {
+    if (isScanning) return;
+    isScanning = true;
+    notifyListeners();
+    await _transport.send({
+      'type': 'scan_servers',
+      'fetch_location': !tunnelState.isRunning && !tunnelState.isConnecting,
+    });
+  }
+
+  Future<void> refreshStatus() async {
+    await _transport.send(const {'type': 'refresh_status'});
+  }
+
+  Future<void> toggleVpn() async {
+    if (tunnelState.isRunning || tunnelState.isConnecting) {
+      await disconnect();
+      return;
+    }
+    final target = selectedServer ?? bestServer(servers);
+    if (target == null) {
+      lastErrorMessage = 'Chưa có máy chủ khả dụng để kết nối.';
+      notifyListeners();
+      return;
+    }
+    await selectAndConnect(target);
+  }
+
+  Future<void> selectAndConnect(ServerNode server) async {
+    selectedServer = server;
+    tunnelState = const TunnelState(status: TunnelStatus.connecting);
+    notifyListeners();
+    await _transport.send({
+      'type': 'connect',
+      'server': server.toJson(),
+    });
+  }
+
+  Future<void> disconnect() async {
+    await _transport.send(const {'type': 'disconnect'});
+  }
+
+  Future<void> setThemeMode(FreetonThemeMode mode) async {
+    themeMode = mode;
+    notifyListeners();
+    await _transport.send({
+      'type': 'update_ui_prefs',
+      'ui_theme': mode.wireName,
+    });
+  }
+
+  Future<void> setAnimationsEnabled(bool enabled) async {
+    animationsEnabled = enabled;
+    notifyListeners();
+    await _transport.send({
+      'type': 'update_ui_prefs',
+      'animations_enabled': enabled,
+    });
+  }
+
+  Future<void> registerWarp() async {
+    warpBusy = true;
+    notifyListeners();
+    await _transport.send(const {'type': 'warp_register'});
+  }
+
+  Future<void> deleteWarp() async {
+    warpBusy = true;
+    notifyListeners();
+    await _transport.send(const {'type': 'warp_delete'});
+  }
+
+  Future<void> disposeController() async {
+    _pollTimer?.cancel();
+    _sessionTimer?.cancel();
+    await _sub?.cancel();
+    await _transport.dispose();
+  }
+}
