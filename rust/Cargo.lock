@@ -1574,6 +1574,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "freeton-bridge"
+version = "3.3.0"
+dependencies = [
+ "freeton-core",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "windows",
+]
+
+[[package]]
 name = "freeton-core"
 version = "3.3.0"
 dependencies = [

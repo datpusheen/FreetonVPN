@@ -1,10 +1,15 @@
+mod handlers;
+mod pipe;
 mod protocol;
 
 use std::future::Future;
 use std::io;
+use std::sync::Arc;
 
+use handlers::{handle_command, BridgeState};
 use protocol::{BridgeCommand, BridgeEvent};
 use tokio::io::{AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::sync::mpsc;
 
 pub async fn write_ndjson_event<W: AsyncWrite + Unpin>(
     writer: &mut W,
@@ -62,9 +67,47 @@ fn init_stderr_tracing() {
 #[tokio::main]
 async fn main() -> io::Result<()> {
     init_stderr_tracing();
-    let stdin = tokio::io::stdin();
-    let stdout = tokio::io::stdout();
-    run_ndjson_loop(stdin, stdout, |_cmd| async { Vec::new() }).await
+    let state = Arc::new(BridgeState::new_production());
+    let (evt_tx, mut evt_rx) = mpsc::unbounded_channel::<BridgeEvent>();
+
+    let writer_handle = tokio::spawn(async move {
+        let mut stdout = tokio::io::stdout();
+        while let Some(ev) = evt_rx.recv().await {
+            if write_ndjson_event(&mut stdout, &ev).await.is_err() {
+                break;
+            }
+        }
+    });
+
+    let mut lines = BufReader::new(tokio::io::stdin()).lines();
+    while let Some(line) = lines.next_line().await? {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        match serde_json::from_str::<BridgeCommand>(trimmed) {
+            Ok(cmd) => {
+                let st = Arc::clone(&state);
+                let tx = evt_tx.clone();
+                tokio::spawn(async move {
+                    handle_command(&st, cmd, &mut |ev| {
+                        let _ = tx.send(ev);
+                    })
+                    .await;
+                });
+            }
+            Err(err) => {
+                let _ = evt_tx.send(BridgeEvent::Error {
+                    command: None,
+                    message: format!("Invalid command JSON: {err}"),
+                });
+            }
+        }
+    }
+
+    drop(evt_tx);
+    let _ = writer_handle.await;
+    Ok(())
 }
 
 #[cfg(test)]
