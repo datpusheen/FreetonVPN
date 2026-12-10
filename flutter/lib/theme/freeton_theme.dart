@@ -363,7 +363,25 @@ ThemeData buildFreetonTheme(
     brightness: Brightness.dark,
     colorScheme: scheme,
     scaffoldBackgroundColor: scheme.surface,
-    splashFactory: InkSparkle.splashFactory,
+    splashFactory: InkRipple.splashFactory,
+    splashColor: scheme.primary.withValues(alpha: 0.22),
+    highlightColor: scheme.primary.withValues(alpha: 0.10),
+    hoverColor: scheme.onSurface.withValues(alpha: 0.06),
+    iconButtonTheme: IconButtonThemeData(
+      style: ButtonStyle(
+        splashFactory: InkRipple.splashFactory,
+        overlayColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.pressed)) {
+            return scheme.primary.withValues(alpha: 0.22);
+          }
+          if (states.contains(WidgetState.hovered) ||
+              states.contains(WidgetState.focused)) {
+            return scheme.onSurface.withValues(alpha: 0.08);
+          }
+          return null;
+        }),
+      ),
+    ),
     pageTransitionsTheme: pageTransitions,
     extensions: [extra],
     cardTheme: CardThemeData(

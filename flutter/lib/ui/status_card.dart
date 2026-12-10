@@ -99,64 +99,74 @@ class StatusCard extends StatelessWidget {
     return AnimatedContainer(
       duration: animDur,
       curve: Curves.easeOutCubic,
+      clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: cardFill,
         borderRadius: BorderRadius.circular(24),
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: switchBusy ? null : controller.toggleVpn,
+          borderRadius: BorderRadius.circular(24),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            child: Row(
               children: [
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Text(
-                      headline,
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                            color: headlineColor,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.2,
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            headline,
+                            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                                  color: headlineColor,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 0.2,
+                                ),
                           ),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: badgeBg,
-                        borderRadius: BorderRadius.circular(10),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: badgeBg,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              badgeText,
+                              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                                    color: badgeFg,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                            ),
+                          ),
+                        ],
                       ),
-                      child: Text(
-                        badgeText,
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                              color: badgeFg,
-                              fontWeight: FontWeight.w600,
+                      const SizedBox(height: 5),
+                      Text(
+                        subtitle,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: subtitleColor.withValues(alpha: 0.92),
+                              height: 1.3,
                             ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-                const SizedBox(height: 5),
-                Text(
-                  subtitle,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: subtitleColor.withValues(alpha: 0.92),
-                        height: 1.3,
-                      ),
+                const SizedBox(width: 10),
+                Switch(
+                  value: switchOn,
+                  onChanged: switchBusy ? null : (_) => controller.toggleVpn(),
                 ),
               ],
             ),
           ),
-          const SizedBox(width: 10),
-          Switch(
-            value: switchOn,
-            onChanged: switchBusy ? null : (_) => controller.toggleVpn(),
-          ),
-        ],
+        ),
       ),
     );
   }

@@ -206,10 +206,15 @@ class _GlobeWidgetState extends State<GlobeWidget> with SingleTickerProviderStat
             },
             onPanUpdate: (details) {
               setState(() {
-                _yaw = normalizeAngle(_yaw + details.delta.dx * 0.0085);
-                _pitch = (_pitch - details.delta.dy * 0.0085).clamp(-maxPitchRad, maxPitchRad);
-                _velYaw = details.delta.dx * 0.25;
-                _velPitch = -details.delta.dy * 0.25;
+                final drag = applyGlobeDrag(
+                  yaw: _yaw,
+                  pitch: _pitch,
+                  delta: details.delta,
+                );
+                _yaw = drag.yaw;
+                _pitch = drag.pitch;
+                _velYaw = drag.velYaw;
+                _velPitch = drag.velPitch;
               });
             },
             onPanEnd: (_) {

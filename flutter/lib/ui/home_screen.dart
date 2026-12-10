@@ -3,6 +3,7 @@ import 'package:freeton_flutter/globe/globe_data.dart';
 import 'package:freeton_flutter/globe/globe_widget.dart';
 import 'package:freeton_flutter/state/app_controller.dart';
 import 'package:freeton_flutter/theme/freeton_theme.dart';
+import 'package:freeton_flutter/ui/country_flag_badge.dart';
 import 'package:freeton_flutter/ui/status_card.dart';
 
 class HomeScreen extends StatelessWidget {
@@ -105,27 +106,13 @@ class HomeScreen extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                     child: Row(
                       children: [
-                        Container(
-                          width: 36,
-                          height: 36,
-                          decoration: BoxDecoration(
-                            color: curSelected?.isWarp == true
-                                ? extra.warpOrange.withValues(alpha: 0.16)
-                                : scheme.primaryContainer,
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          alignment: Alignment.center,
-                          child: Text(
-                            curSelected == null
-                                ? '--'
-                                : (curSelected.isWarp ? 'CF' : curSelected.country.toUpperCase()),
-                            style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                                  color: curSelected?.isWarp == true
-                                      ? extra.warpOrange
-                                      : scheme.onPrimaryContainer,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                          ),
+                        CountryFlagBadge(
+                          countryCode: curSelected?.country,
+                          isWarp: curSelected?.isWarp ?? false,
+                          width: 40,
+                          height: 28,
+                          borderRadius: 8,
+                          badgeBorderColor: scheme.surfaceContainer,
                         ),
                         const SizedBox(width: 12),
                         Expanded(

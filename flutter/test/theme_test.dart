@@ -6,7 +6,9 @@ void main() {
   test('teal, purple, and oled presets match exact spec surface & primary tokens', () {
     final teal = buildFreetonTheme(FreetonThemeMode.teal);
     expect(teal.useMaterial3, isTrue);
-    expect(teal.splashFactory, equals(InkSparkle.splashFactory));
+    expect(teal.splashFactory, equals(InkRipple.splashFactory));
+    expect(teal.splashColor.a, greaterThan(0.15));
+    expect(teal.highlightColor.a, greaterThan(0));
     expect(teal.colorScheme.surface, const Color(0xFF0E1513));
     expect(teal.colorScheme.primary, const Color(0xFF80D5C6));
     expect(teal.colorScheme.primaryContainer, const Color(0xFF005047));

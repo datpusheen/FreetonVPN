@@ -50,6 +50,20 @@ double normalizeAngle(double angle) {
 
 double shortestAngleDelta(double from, double to) => normalizeAngle(to - from);
 
+/// Applies pointer drag delta to globe camera angles and angular velocities.
+({double yaw, double pitch, double velYaw, double velPitch}) applyGlobeDrag({
+  required double yaw,
+  required double pitch,
+  required Offset delta,
+}) {
+  return (
+    yaw: normalizeAngle(yaw + delta.dx * 0.0085),
+    pitch: (pitch + delta.dy * 0.0085).clamp(-maxPitchRad, maxPitchRad),
+    velYaw: delta.dx * 0.25,
+    velPitch: delta.dy * 0.25,
+  );
+}
+
 (double, double) cameraAnglesForLatLon(double latDeg, double lonDeg) {
   final yaw = normalizeAngle(-lonDeg * math.pi / 180.0);
   final pitch = (latDeg * math.pi / 180.0).clamp(-maxPitchRad, maxPitchRad);

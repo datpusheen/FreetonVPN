@@ -3,6 +3,7 @@ import 'package:freeton_flutter/bridge/models.dart';
 import 'package:freeton_flutter/globe/globe_data.dart';
 import 'package:freeton_flutter/state/app_controller.dart';
 import 'package:freeton_flutter/theme/freeton_theme.dart';
+import 'package:freeton_flutter/ui/country_flag_badge.dart';
 
 class ServerDrawerScreen extends StatefulWidget {
   const ServerDrawerScreen({super.key, required this.controller});
@@ -218,23 +219,13 @@ class _ServerRowCard extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           child: Row(
             children: [
-              Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  color: server.isWarp
-                      ? extra.warpOrange.withValues(alpha: 0.18)
-                      : scheme.surfaceContainerHigh,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                alignment: Alignment.center,
-                child: Text(
-                  server.isWarp ? 'CF' : server.country.toUpperCase(),
-                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                        color: server.isWarp ? extra.warpOrange : fg,
-                        fontWeight: FontWeight.w700,
-                      ),
-                ),
+              CountryFlagBadge(
+                countryCode: server.country,
+                isWarp: server.isWarp,
+                width: 36,
+                height: 26,
+                borderRadius: 7,
+                badgeBorderColor: bg,
               ),
               const SizedBox(width: 10),
               Expanded(

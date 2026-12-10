@@ -101,4 +101,22 @@ void main() {
     expect(countryDisplayName('JP'), 'Nhật Bản (JP)');
     expect(fallbackCountryCoords('vn'), isNotNull);
   });
+
+  test('applyGlobeDrag moves front center point in exact pointer drag direction', () {
+    final origin = projectOrthographic(0.0, 0.0, yawRad: 0.0, pitchRad: 0.0);
+    final (center, radius) = globeGeometry(const Size(300, 300), 1.0);
+    final beforePos = Offset(center.dx + origin.x * radius, center.dy - origin.y * radius);
+
+    final upDrag = applyGlobeDrag(yaw: 0.0, pitch: 0.0, delta: const Offset(0, -20));
+    expect(upDrag.velPitch, lessThan(0));
+    final upProj = projectOrthographic(0.0, 0.0, yawRad: upDrag.yaw, pitchRad: upDrag.pitch);
+    final afterUpPos = Offset(center.dx + upProj.x * radius, center.dy - upProj.y * radius);
+    expect(afterUpPos.dy, lessThan(beforePos.dy));
+
+    final rightDrag = applyGlobeDrag(yaw: 0.0, pitch: 0.0, delta: const Offset(20, 0));
+    expect(rightDrag.velYaw, greaterThan(0));
+    final rightProj = projectOrthographic(0.0, 0.0, yawRad: rightDrag.yaw, pitchRad: rightDrag.pitch);
+    final afterRightPos = Offset(center.dx + rightProj.x * radius, center.dy - rightProj.y * radius);
+    expect(afterRightPos.dx, greaterThan(beforePos.dx));
+  });
 }
