@@ -363,6 +363,48 @@ class _AppShellState extends State<AppShell>
                   ),
                 ),
               ),
+              Builder(
+                builder: (context) {
+                  final showScan = ctrl.isScanning || ctrl.scanBannerVisible;
+                  final scanChild = showScan
+                      ? Padding(
+                          padding: const EdgeInsets.fromLTRB(14, 2, 14, 6),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                ctrl.scanStatusText ?? '● Đang quét máy chủ...',
+                                key: const Key('scan_progress_label'),
+                                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                                      color: scheme.primary,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              const SizedBox(height: 4),
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(3),
+                                child: LinearProgressIndicator(
+                                  key: const Key('scan_progress_bar'),
+                                  value: ctrl.scanProgress,
+                                  minHeight: 4,
+                                  backgroundColor: scheme.surfaceContainerHigh,
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                      : const SizedBox.shrink();
+                  if (!ctrl.animationsEnabled) return scanChild;
+                  return AnimatedSize(
+                    duration: const Duration(milliseconds: 180),
+                    curve: Curves.easeOutCubic,
+                    child: scanChild,
+                  );
+                },
+              ),
               if (ctrl.lastErrorMessage != null)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(14, 2, 14, 6),

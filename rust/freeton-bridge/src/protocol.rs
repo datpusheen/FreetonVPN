@@ -429,6 +429,8 @@ pub enum BridgeEvent {
     },
     ScanProgress {
         text: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        progress: Option<f32>,
     },
     ScanComplete {
         servers: Vec<ServerNode>,

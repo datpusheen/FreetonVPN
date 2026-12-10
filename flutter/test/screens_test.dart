@@ -278,4 +278,44 @@ void main() {
     expect(t.sent.where((c) => c['type'] == 'init').length, greaterThanOrEqualTo(2));
     await tester.runAsync(ctrl.disposeController);
   });
+
+  testWidgets('AppShell renders detailed scan progress text and determinate progress bar', (tester) async {
+    final t = _ScreenTestTransport();
+    final ctrl = await _seededController(t);
+
+    await tester.pumpWidget(_wrap(AppShell(controller: ctrl), ctrl));
+    await tester.pump();
+
+    t.emit(
+      const ScanProgressEvent(
+        text: '● Đang đo ping: 12/60 máy chủ (20%)...',
+        progress: 0.2,
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.byKey(const Key('scan_progress_label')), findsOneWidget);
+    expect(find.text('● Đang đo ping: 12/60 máy chủ (20%)...'), findsOneWidget);
+    final bar = tester.widget<LinearProgressIndicator>(
+      find.byKey(const Key('scan_progress_bar')),
+    );
+    expect(bar.value, closeTo(0.2, 0.001));
+
+    t.emit(
+      const ScanCompleteEvent(
+        servers: [
+          ServerNode(name: 'SG-FREE#1', country: 'SG', city: 'Singapore', load: 30, pingMs: 25),
+        ],
+        userLocation: null,
+        fromCache: false,
+        warning: null,
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(const Key('scan_progress_label')), findsNothing);
+
+    await tester.runAsync(ctrl.disposeController);
+  });
 }

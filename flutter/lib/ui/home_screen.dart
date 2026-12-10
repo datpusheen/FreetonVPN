@@ -100,13 +100,6 @@ class HomeScreen extends StatelessWidget {
                   ),
                 ),
               ],
-              if (controller.isScanning && controller.scanStatusText != null) ...[
-                const SizedBox(height: 6),
-                LinearProgressIndicator(
-                  minHeight: 2.5,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ],
               Expanded(
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 6),

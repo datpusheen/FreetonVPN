@@ -49,6 +49,7 @@ class AppController extends ChangeNotifier {
   Timer? _pollTimer;
   Timer? _sessionTimer;
   Timer? _autoUpdateTimer;
+  Timer? _scanHideTimer;
   final _trayActionCtrl = StreamController<TrayActionKind>.broadcast();
   final _devTapTracker = DevModeTapTracker();
 
@@ -75,7 +76,9 @@ class AppController extends ChangeNotifier {
   List<GameProfileModel> gameCatalog = const [];
 
   bool isScanning = false;
+  bool scanBannerVisible = false;
   String? scanStatusText;
+  double? scanProgress;
   bool isLoggingIn = false;
   bool needsTwoFactor = false;
   String? _pendingSessionId;
@@ -243,11 +246,26 @@ class AppController extends ChangeNotifier {
         selectedServer = bestServer(servers);
         _manualLoginScreen = false;
       case ScanProgressEvent():
+        _scanHideTimer?.cancel();
         isScanning = true;
+        scanBannerVisible = true;
         scanStatusText = event.text;
+        scanProgress = event.progress;
       case ScanCompleteEvent():
+        _scanHideTimer?.cancel();
         isScanning = false;
-        scanStatusText = event.warning;
+        scanProgress = 1.0;
+        scanStatusText = event.warning ??
+            '● Hoàn tất! Đã cập nhật ${event.servers.length} máy chủ.';
+        if (enablePolling) {
+          scanBannerVisible = true;
+          _scanHideTimer = Timer(const Duration(milliseconds: 1400), () {
+            scanBannerVisible = false;
+            notifyListeners();
+          });
+        } else {
+          scanBannerVisible = false;
+        }
         servers = event.servers;
         if (event.userLocation != null) {
           userLocation = event.userLocation!;
@@ -258,12 +276,18 @@ class AppController extends ChangeNotifier {
           selectedServer = servers.firstWhere((s) => s.name == selectedServer!.name);
         }
       case ScanNeedsLoginEvent():
+        _scanHideTimer?.cancel();
         isScanning = false;
+        scanBannerVisible = false;
+        scanProgress = null;
         isLoggedIn = false;
         activeAccount = null;
         scanStatusText = event.message;
       case ScanErrorEvent():
+        _scanHideTimer?.cancel();
         isScanning = false;
+        scanBannerVisible = false;
+        scanProgress = null;
         scanStatusText = event.message;
         lastErrorMessage = event.message;
         lastErrorCommand = 'scan_servers';
@@ -383,8 +407,11 @@ class AppController extends ChangeNotifier {
       case ExitReadyEvent():
         break;
       case BridgeErrorEvent():
+        _scanHideTimer?.cancel();
         isLoggingIn = false;
         isScanning = false;
+        scanBannerVisible = false;
+        scanProgress = null;
         warpBusy = false;
         settingsSaving = false;
         fetchingWgKey = false;
@@ -597,7 +624,11 @@ class AppController extends ChangeNotifier {
 
   Future<void> scanServers() async {
     if (isScanning) return;
+    _scanHideTimer?.cancel();
     isScanning = true;
+    scanBannerVisible = true;
+    scanProgress = null;
+    scanStatusText = '● Đang bắt đầu quét máy chủ...';
     notifyListeners();
     await _transport.send({
       'type': 'scan_servers',
@@ -929,6 +960,7 @@ class AppController extends ChangeNotifier {
     _pollTimer?.cancel();
     _sessionTimer?.cancel();
     _autoUpdateTimer?.cancel();
+    _scanHideTimer?.cancel();
     if (!_trayActionCtrl.isClosed) {
       await _trayActionCtrl.close();
     }

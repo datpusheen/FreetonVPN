@@ -776,7 +776,8 @@ async fn handle_scan_servers(
     if !has_session {
         if let Some(ref mut wp) = warp {
             emit(BridgeEvent::ScanProgress {
-                text: "Đang kiểm tra PoP & ping Cloudflare WARP...".to_owned(),
+                text: "● Đang kiểm tra PoP & ping Cloudflare WARP...".to_owned(),
+                progress: None,
             });
             state.probe_warp(wp).await;
             let _ = save_warp_profile(state.store.as_ref(), wp);
@@ -795,7 +796,8 @@ async fn handle_scan_servers(
     }
 
     emit(BridgeEvent::ScanProgress {
-        text: "Đang lấy danh sách máy chủ Proton VPN...".to_owned(),
+        text: "● Đang lấy danh sách máy chủ Proton VPN...".to_owned(),
+        progress: None,
     });
     match state.proton.fetch_logicals_raw().await {
         Ok((raw_payload, mut servers)) => {
@@ -810,14 +812,27 @@ async fn handle_scan_servers(
                 None
             };
 
-            emit(BridgeEvent::ScanProgress {
-                text: format!("Đang đo ping {} máy chủ...", servers.len()),
-            });
+            let mut last_emit = Instant::now() - Duration::from_secs(1);
             ping_servers(
                 &mut servers,
                 DEFAULT_PING_TIMEOUT_MS,
                 DEFAULT_PING_WORKERS,
-                |_, _| {},
+                |cur, total| {
+                    if cur == 0 || cur == total || last_emit.elapsed() >= Duration::from_millis(100)
+                    {
+                        last_emit = Instant::now();
+                        let pct = if total > 0 {
+                            cur as f32 / total as f32
+                        } else {
+                            1.0
+                        };
+                        let pct_int = (pct * 100.0).round() as usize;
+                        emit(BridgeEvent::ScanProgress {
+                            text: format!("● Đang đo ping: {cur}/{total} máy chủ ({pct_int}%)..."),
+                            progress: Some(pct),
+                        });
+                    }
+                },
             )
             .await;
 
@@ -827,6 +842,10 @@ async fn handle_scan_servers(
                 debug!(error = %err, "failed saving servers cache");
             }
             if let Some(ref mut wp) = warp {
+                emit(BridgeEvent::ScanProgress {
+                    text: "● Đang đo ping Cloudflare WARP...".to_owned(),
+                    progress: Some(0.98),
+                });
                 state.probe_warp(wp).await;
                 let _ = save_warp_profile(state.store.as_ref(), wp);
                 append_warp_node_if_missing(&mut servers, Some(wp));

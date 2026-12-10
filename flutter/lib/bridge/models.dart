@@ -670,6 +670,7 @@ sealed class BridgeEvent {
         ),
       'scan_progress' => ScanProgressEvent(
           text: (json['text'] as String?) ?? '',
+          progress: (json['progress'] as num?)?.toDouble(),
         ),
       'scan_complete' => ScanCompleteEvent(
           servers: _parseServerList(json['servers']),
@@ -930,8 +931,9 @@ class LoggedOutEvent extends BridgeEvent {
 }
 
 class ScanProgressEvent extends BridgeEvent {
-  const ScanProgressEvent({required this.text});
+  const ScanProgressEvent({required this.text, this.progress});
   final String text;
+  final double? progress;
 }
 
 class ScanCompleteEvent extends BridgeEvent {
