@@ -21,11 +21,13 @@ class GameModeScreen extends StatefulWidget {
 class _GameModeScreenState extends State<GameModeScreen> {
   final _searchCtrl = TextEditingController();
   final _regionScrollCtrl = ScrollController();
+  late int _lastStep;
 
   @override
   void initState() {
     super.initState();
     _searchCtrl.text = widget.controller.gameSearchQuery;
+    _lastStep = widget.controller.gameStep;
   }
 
   @override
@@ -143,16 +145,24 @@ class _GameModeScreenState extends State<GameModeScreen> {
       builder: (context, _) {
         final ctrl = widget.controller;
         final step = ctrl.gameStep;
+        final forward = step >= _lastStep;
+        _lastStep = step;
 
         return Material(
           color: scheme.surface,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(14, 4, 14, 12),
-            child: switch (step) {
-              0 => _buildSelectGameStep(context, ctrl),
-              1 => _buildSelectServerStep(context, ctrl),
-              _ => _buildBenchmarkStep(context, ctrl),
-            },
+            child: MotionEnter(
+              key: ValueKey('game_step_$step'),
+              enabled: ctrl.animationsEnabled,
+              beginOffset: Offset(forward ? 0.08 : -0.08, 0),
+              duration: FreetonMotion.medium,
+              child: switch (step) {
+                0 => _buildSelectGameStep(context, ctrl),
+                1 => _buildSelectServerStep(context, ctrl),
+                _ => _buildBenchmarkStep(context, ctrl),
+              },
+            ),
           ),
         );
       },

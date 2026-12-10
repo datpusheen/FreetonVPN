@@ -7,6 +7,7 @@ import 'package:freeton_flutter/bridge/models.dart';
 import 'package:freeton_flutter/state/app_controller.dart';
 import 'package:freeton_flutter/theme/freeton_theme.dart';
 import 'package:freeton_flutter/ui/game_mode_screen.dart';
+import 'package:freeton_flutter/ui/motion.dart';
 
 class _GameTestTransport implements BridgeTransport {
   final _ctrl = StreamController<BridgeEvent>.broadcast();
@@ -30,18 +31,21 @@ class _GameTestTransport implements BridgeTransport {
   Future<void> dispose() async => _ctrl.close();
 }
 
-Future<AppController> _seededGameController(_GameTestTransport t) async {
+Future<AppController> _seededGameController(
+  _GameTestTransport t, {
+  bool animations = false,
+}) async {
   final ctrl = AppController(t, enablePolling: false);
   await ctrl.initialize();
   t.emit(
-    const InitStateEvent(
+    InitStateEvent(
       isLoggedIn: true,
       account: 'user@proton.me',
       uiTheme: FreetonThemeMode.teal,
-      animationsEnabled: false,
+      animationsEnabled: animations,
       windowsAccentRgb: null,
-      userLocation: UserLocation(country: 'VN', lat: 21.0, lon: 105.8),
-      servers: [
+      userLocation: const UserLocation(country: 'VN', lat: 21.0, lon: 105.8),
+      servers: const [
         ServerNode(
           name: 'HK-FREE#1',
           country: 'HK',
@@ -62,9 +66,9 @@ Future<AppController> _seededGameController(_GameTestTransport t) async {
         ),
       ],
       warp: null,
-      serviceHealth: ServiceHealth(healthy: true),
-      tunnelState: TunnelState(status: TunnelStatus.disconnected),
-      gameCatalog: [
+      serviceHealth: const ServiceHealth(healthy: true),
+      tunnelState: const TunnelState(status: TunnelStatus.disconnected),
+      gameCatalog: const [
         GameProfileModel(
           id: 'valorant',
           displayName: 'Valorant',
@@ -209,5 +213,32 @@ void main() {
     expect(t.sent.any((c) => c['type'] == 'connect'), isTrue);
 
     await tester.runAsync(ctrl.disposeController);
+  });
+
+  testWidgets('GameModeScreen slides forward and backward when animations are enabled', (tester) async {
+    final t = _GameTestTransport();
+    final ctrl = await _seededGameController(t, animations: true);
+    ctrl.openGameModeReset();
+
+    await tester.pumpWidget(_wrap(GameModeScreen(controller: ctrl), ctrl));
+    await tester.pump();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Valorant'));
+    await tester.pump();
+    final forwardEnter = tester.widget<MotionEnter>(find.byType(MotionEnter));
+    expect(forwardEnter.key, const ValueKey('game_step_1'));
+    expect(forwardEnter.beginOffset.dx, greaterThan(0));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.arrow_back_rounded));
+    await tester.pump();
+    final backEnter = tester.widget<MotionEnter>(find.byType(MotionEnter));
+    expect(backEnter.key, const ValueKey('game_step_0'));
+    expect(backEnter.beginOffset.dx, lessThan(0));
+    await tester.pumpAndSettle();
+
+    await tester.runAsync(ctrl.disposeController);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 }

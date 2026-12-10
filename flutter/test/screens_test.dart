@@ -407,4 +407,29 @@ void main() {
     await tester.runAsync(ctrl.disposeController);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('ServerDrawerScreen fades list on filter or sort change but not when searching', (tester) async {
+    final t = _ScreenTestTransport();
+    final ctrl = await _seededController(t, animations: true);
+
+    await tester.pumpWidget(_wrap(ServerDrawerScreen(controller: ctrl), ctrl));
+    await tester.pump();
+    await tester.pumpAndSettle();
+
+    final initialKey = tester.widget<MotionEnter>(find.byType(MotionEnter)).key;
+    expect(initialKey, isNotNull);
+
+    await tester.enterText(find.byType(TextField), 'SG');
+    await tester.pump();
+    expect(tester.widget<MotionEnter>(find.byType(MotionEnter)).key, equals(initialKey));
+
+    await tester.tap(find.widgetWithText(FilterChip, 'Nhật Bản'));
+    await tester.pump();
+    final filteredKey = tester.widget<MotionEnter>(find.byType(MotionEnter)).key;
+    expect(filteredKey, isNot(equals(initialKey)));
+    await tester.pumpAndSettle();
+
+    await tester.runAsync(ctrl.disposeController);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }

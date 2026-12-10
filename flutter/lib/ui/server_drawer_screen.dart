@@ -1,5 +1,6 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:freeton_flutter/ui/motion.dart';
 import 'package:freeton_flutter/bridge/models.dart';
 import 'package:freeton_flutter/globe/globe_data.dart';
 import 'package:freeton_flutter/state/app_controller.dart';
@@ -222,34 +223,40 @@ class _ServerDrawerScreenState extends State<ServerDrawerScreen> {
                 ),
                 const SizedBox(height: 8),
                 Expanded(
-                  child: list.isEmpty
-                      ? Center(
-                          child: Text(
-                            'Không tìm thấy máy chủ phù hợp.',
-                            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                                  color: scheme.onSurfaceVariant,
-                                ),
+                  child: MotionEnter(
+                    key: ValueKey('${activeFilter ?? 'all'}|${_sortMode.name}'),
+                    enabled: ctrl.animationsEnabled,
+                    beginOffset: const Offset(0, 0.02),
+                    duration: FreetonMotion.medium,
+                    child: list.isEmpty
+                        ? Center(
+                            child: Text(
+                              'Không tìm thấy máy chủ phù hợp.',
+                              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                            ),
+                          )
+                        : ListView.separated(
+                            itemCount: list.length,
+                            separatorBuilder: (_, _) => const SizedBox(height: 6),
+                            itemBuilder: (context, idx) {
+                              final srv = list[idx];
+                              final isSelected = ctrl.selectedServer?.name == srv.name;
+                              return _ServerRowCard(
+                                server: srv,
+                                selected: isSelected,
+                                extra: extra,
+                                onTap: () {
+                                  ctrl.selectAndConnect(srv);
+                                  if (Navigator.canPop(context)) {
+                                    Navigator.pop(context);
+                                  }
+                                },
+                              );
+                            },
                           ),
-                        )
-                      : ListView.separated(
-                          itemCount: list.length,
-                          separatorBuilder: (_, _) => const SizedBox(height: 6),
-                          itemBuilder: (context, idx) {
-                            final srv = list[idx];
-                            final isSelected = ctrl.selectedServer?.name == srv.name;
-                            return _ServerRowCard(
-                              server: srv,
-                              selected: isSelected,
-                              extra: extra,
-                              onTap: () {
-                                ctrl.selectAndConnect(srv);
-                                if (Navigator.canPop(context)) {
-                                  Navigator.pop(context);
-                                }
-                              },
-                            );
-                          },
-                        ),
+                  ),
                 ),
               ],
             ),
