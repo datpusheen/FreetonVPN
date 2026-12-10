@@ -30,7 +30,7 @@ use freeton_core::warp::{
 use freeton_core::wg::{
     validate_address_list, validate_and_build_conf, validate_and_build_warp_conf,
     validate_dns_list, validate_excluded_ips_list, validate_port_str, validate_wg_key,
-    ActiveTunnelInfo, ServiceRequest, ServiceResponse, TunnelHealthState,
+    ActiveTunnelInfo, ServiceRequest, ServiceResponse, TunnelHealthState, ValidatedTunnelSpec,
 };
 use freeton_core::APP_VERSION;
 use tokio::sync::{mpsc, watch};
@@ -53,6 +53,8 @@ use crate::shell::{
 use crate::tray::{TrayRuntime, TrayVisualState};
 
 const CAPTCHA_TIMEOUT: Duration = Duration::from_secs(300);
+const WARP_CONNECT_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(6);
+const WARP_CONNECT_RETRY_DELAY: Duration = Duration::from_millis(300);
 
 pub type WarpProbeFn = Arc<dyn Fn(&mut WarpProfile) + Send + Sync>;
 pub type CaptchaSolverFn =
@@ -72,6 +74,10 @@ pub struct BridgeState {
     update_cancel: StdMutex<Option<watch::Sender<bool>>>,
     tray: StdMutex<Option<TrayRuntime>>,
     event_tx: StdMutex<Option<mpsc::UnboundedSender<BridgeEvent>>>,
+    connect_generation: AtomicU64,
+    connect_cancel: StdMutex<Option<(u64, watch::Sender<bool>)>>,
+    warp_attempt_timeout: Duration,
+    warp_retry_delay: Duration,
 }
 
 impl BridgeState {
@@ -94,6 +100,10 @@ impl BridgeState {
             update_cancel: StdMutex::new(None),
             tray: StdMutex::new(None),
             event_tx: StdMutex::new(None),
+            connect_generation: AtomicU64::new(1),
+            connect_cancel: StdMutex::new(None),
+            warp_attempt_timeout: WARP_CONNECT_ATTEMPT_TIMEOUT,
+            warp_retry_delay: WARP_CONNECT_RETRY_DELAY,
         }
     }
 
@@ -122,6 +132,52 @@ impl BridgeState {
             update_cancel: StdMutex::new(None),
             tray: StdMutex::new(None),
             event_tx: StdMutex::new(None),
+            connect_generation: AtomicU64::new(1),
+            connect_cancel: StdMutex::new(None),
+            warp_attempt_timeout: WARP_CONNECT_ATTEMPT_TIMEOUT,
+            warp_retry_delay: WARP_CONNECT_RETRY_DELAY,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn with_warp_retry_timings(
+        mut self,
+        attempt_timeout: Duration,
+        retry_delay: Duration,
+    ) -> Self {
+        self.warp_attempt_timeout = attempt_timeout;
+        self.warp_retry_delay = retry_delay;
+        self
+    }
+
+    fn register_connect_cancel(&self) -> (u64, watch::Receiver<bool>) {
+        let gen_id = self.connect_generation.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = watch::channel(false);
+        let prev = {
+            let mut slot = self.connect_cancel.lock().expect("connect_cancel mutex");
+            slot.replace((gen_id, tx))
+        };
+        if let Some((_, old_tx)) = prev {
+            let _ = old_tx.send(true);
+        }
+        (gen_id, rx)
+    }
+
+    fn clear_connect_cancel(&self, gen_id: u64) {
+        let mut slot = self.connect_cancel.lock().expect("connect_cancel mutex");
+        if slot.as_ref().is_some_and(|(id, _)| *id == gen_id) {
+            *slot = None;
+        }
+    }
+
+    fn cancel_in_flight_connect(&self) {
+        let prev = self
+            .connect_cancel
+            .lock()
+            .expect("connect_cancel mutex")
+            .take();
+        if let Some((_, tx)) = prev {
+            let _ = tx.send(true);
         }
     }
 
@@ -920,160 +976,331 @@ async fn handle_scan_servers(
     }
 }
 
+struct ConnectCancelGuard<'a> {
+    state: &'a BridgeState,
+    gen_id: u64,
+}
+
+impl Drop for ConnectCancelGuard<'_> {
+    fn drop(&mut self) {
+        self.state.clear_connect_cancel(self.gen_id);
+    }
+}
+
+fn warp_retry_ports(base_port: u16) -> [u16; 4] {
+    let primary = if base_port == 0 {
+        freeton_core::warp::WARP_DEFAULT_PORT
+    } else {
+        base_port
+    };
+    match primary {
+        2408 => [2408, 2408, 500, 4500],
+        500 => [500, 500, 2408, 4500],
+        4500 => [4500, 4500, 2408, 500],
+        other => [other, other, 2408, 4500],
+    }
+}
+
+fn emit_connect_failure(
+    state: &BridgeState,
+    message: String,
+    emit: &mut (dyn FnMut(BridgeEvent) + Send),
+) {
+    emit(BridgeEvent::Error {
+        command: Some("connect".to_owned()),
+        message,
+    });
+    state.sync_tray_for_tunnel(TunnelStatusKind::Disconnected);
+    emit(BridgeEvent::TunnelState(
+        TunnelStatePayload::from_health_state(&TunnelHealthState::Disconnected, None),
+    ));
+}
+
+async fn finish_connect_ok(
+    state: &BridgeState,
+    spec: ValidatedTunnelSpec,
+    cancel_rx: &watch::Receiver<bool>,
+    emit: &mut (dyn FnMut(BridgeEvent) + Send),
+) {
+    let (health, mut tunnel, _) = query_service_status(state.pipe.as_ref()).await;
+    if *cancel_rx.borrow() {
+        return;
+    }
+    if tunnel.status == TunnelStatusKind::Disconnected {
+        let fallback = ActiveTunnelInfo {
+            server_name: spec.server_name,
+            country: spec.country,
+            entry_ip: spec.entry_ip,
+            x25519_pubkey: spec.server_pubkey,
+            address: spec.address,
+            dns: spec.dns,
+            port: spec.port,
+            connected_at_unix: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0),
+        };
+        tunnel = TunnelStatePayload::from_health_state(
+            &TunnelHealthState::Connected(fallback),
+            None,
+        );
+    }
+    emit(BridgeEvent::ServiceHealth {
+        healthy: health.healthy,
+        error: health.error,
+    });
+    state.sync_tray_for_tunnel(tunnel.status);
+    emit(BridgeEvent::TunnelState(tunnel.clone()));
+    if tunnel.status == TunnelStatusKind::Connected {
+        resolve_cached_public_ip(state, &mut tunnel).await;
+        if !*cancel_rx.borrow() && tunnel.live_public_ip.is_some() {
+            emit(BridgeEvent::TunnelState(tunnel));
+        }
+    }
+}
+
+async fn finish_connect_status(
+    state: &BridgeState,
+    health_state: TunnelHealthState,
+    cancel_rx: &watch::Receiver<bool>,
+    emit: &mut (dyn FnMut(BridgeEvent) + Send),
+) {
+    if *cancel_rx.borrow() {
+        return;
+    }
+    let mut tunnel = TunnelStatePayload::from_health_state(&health_state, None);
+    state.sync_tray_for_tunnel(tunnel.status);
+    emit(BridgeEvent::TunnelState(tunnel.clone()));
+    if tunnel.status == TunnelStatusKind::Connected {
+        resolve_cached_public_ip(state, &mut tunnel).await;
+        if !*cancel_rx.borrow() && tunnel.live_public_ip.is_some() {
+            emit(BridgeEvent::TunnelState(tunnel));
+        }
+    }
+}
+
+async fn sleep_cancelable(dur: Duration, cancel_rx: &mut watch::Receiver<bool>) -> bool {
+    if *cancel_rx.borrow() {
+        return false;
+    }
+    if dur.is_zero() {
+        return true;
+    }
+    tokio::select! {
+        biased;
+        _ = cancel_rx.changed() => false,
+        _ = tokio::time::sleep(dur) => !*cancel_rx.borrow(),
+    }
+}
+
+async fn handle_warp_connect(
+    state: &BridgeState,
+    server: ServerNode,
+    cancel_rx: &mut watch::Receiver<bool>,
+    emit: &mut (dyn FnMut(BridgeEvent) + Send),
+) {
+    let Ok(Some(base_wp)) = load_warp_profile(state.store.as_ref()) else {
+        emit_connect_failure(state, "Chưa có hồ sơ Cloudflare WARP.".to_owned(), emit);
+        return;
+    };
+    let cfg = state.store.load_client_config().unwrap_or_default();
+    let ports = warp_retry_ports(base_wp.endpoint_port);
+    let total = ports.len();
+
+    for (idx, port) in ports.into_iter().enumerate() {
+        if *cancel_rx.borrow() {
+            return;
+        }
+        if idx > 0 {
+            emit(BridgeEvent::TunnelState(TunnelStatePayload {
+                status: TunnelStatusKind::Connecting,
+                active_tunnel: None,
+                reason: Some(format!(
+                    "Đang thử lại WARP (lần {}/{total} • cổng {port})...",
+                    idx + 1
+                )),
+                live_public_ip: None,
+            }));
+        }
+
+        let mut wp = base_wp.clone();
+        wp.endpoint_port = port;
+        let spec = match validate_and_build_warp_conf(&server, &wp, &cfg) {
+            Ok((spec, _)) => spec,
+            Err(err) => {
+                emit_connect_failure(state, err.to_string(), emit);
+                return;
+            }
+        };
+
+        let req = ServiceRequest::Connect(spec.clone());
+        let attempt_res = tokio::select! {
+            biased;
+            _ = cancel_rx.changed() => return,
+            res = state.pipe.send_request(&req, PIPE_CONNECT_TIMEOUT) => Some(res),
+            _ = tokio::time::sleep(state.warp_attempt_timeout) => None,
+        };
+
+        match attempt_res {
+            Some(Ok(ServiceResponse::Ok)) => {
+                finish_connect_ok(state, spec, cancel_rx, emit).await;
+                return;
+            }
+            Some(Ok(ServiceResponse::Status(health_state))) => {
+                finish_connect_status(state, health_state, cancel_rx, emit).await;
+                return;
+            }
+            Some(Ok(ServiceResponse::Error { code, message })) => {
+                if code == "CONNECT_CANCELLED" || *cancel_rx.borrow() {
+                    return;
+                }
+                let retryable = matches!(code.as_str(), "HANDSHAKE_TIMEOUT" | "DNS_FAILED");
+                if retryable && idx + 1 < total {
+                    if !sleep_cancelable(state.warp_retry_delay, cancel_rx).await {
+                        return;
+                    }
+                    continue;
+                }
+                emit_connect_failure(state, message, emit);
+                return;
+            }
+            Some(Err(PipeError::Unavailable(err))) => {
+                emit(BridgeEvent::ServiceHealth {
+                    healthy: false,
+                    error: Some(err.clone()),
+                });
+                emit_connect_failure(
+                    state,
+                    format!("Dịch vụ FreetonVPNService chưa sẵn sàng: {err}"),
+                    emit,
+                );
+                return;
+            }
+            Some(Err(err)) => {
+                if idx + 1 < total {
+                    let _ = state
+                        .pipe
+                        .send_request(&ServiceRequest::Disconnect, PIPE_CONTROL_TIMEOUT)
+                        .await;
+                    if !sleep_cancelable(state.warp_retry_delay, cancel_rx).await {
+                        return;
+                    }
+                    continue;
+                }
+                emit_connect_failure(state, err.to_string(), emit);
+                return;
+            }
+            None => {
+                // Early timeout on stuck WARP handshake -> cancel in-flight service attempt cleanly.
+                let _ = tokio::select! {
+                    biased;
+                    _ = cancel_rx.changed() => return,
+                    _ = state.pipe.send_request(&ServiceRequest::Disconnect, PIPE_CONTROL_TIMEOUT) => {},
+                };
+                if *cancel_rx.borrow() {
+                    return;
+                }
+                if idx + 1 < total {
+                    if !sleep_cancelable(state.warp_retry_delay, cancel_rx).await {
+                        return;
+                    }
+                    continue;
+                }
+                emit_connect_failure(
+                    state,
+                    format!(
+                        "Cloudflare WARP không phản hồi handshake sau {total} lần thử. Vui lòng thử lại hoặc chọn máy chủ khác."
+                    ),
+                    emit,
+                );
+                return;
+            }
+        }
+    }
+}
+
 async fn handle_connect(
     state: &BridgeState,
     server: ServerNode,
     emit: &mut (dyn FnMut(BridgeEvent) + Send),
 ) {
+    let (gen_id, mut cancel_rx) = state.register_connect_cancel();
+    let _guard = ConnectCancelGuard { state, gen_id };
+
     state.sync_tray_for_tunnel(TunnelStatusKind::Connecting);
     emit(BridgeEvent::TunnelState(
         TunnelStatePayload::from_health_state(&TunnelHealthState::Connecting, None),
     ));
 
-    let spec = if is_warp_server(&server) {
-        let Ok(Some(wp)) = load_warp_profile(state.store.as_ref()) else {
-            emit(BridgeEvent::Error {
-                command: Some("connect".to_owned()),
-                message: "Chưa có hồ sơ Cloudflare WARP.".to_owned(),
-            });
-            state.sync_tray_for_tunnel(TunnelStatusKind::Disconnected);
-            emit(BridgeEvent::TunnelState(
-                TunnelStatePayload::from_health_state(&TunnelHealthState::Disconnected, None),
-            ));
+    if is_warp_server(&server) {
+        handle_warp_connect(state, server, &mut cancel_rx, emit).await;
+        return;
+    }
+
+    let config = match state.proton.ensure_wg_key(false).await {
+        Ok(cfg) => cfg,
+        Err(err) => {
+            if !*cancel_rx.borrow() {
+                emit_connect_failure(
+                    state,
+                    format!("Không thể cấp khóa WireGuard: {err}"),
+                    emit,
+                );
+            }
             return;
-        };
-        let cfg = state.store.load_client_config().unwrap_or_default();
-        match validate_and_build_warp_conf(&server, &wp, &cfg) {
-            Ok((spec, _)) => spec,
-            Err(err) => {
-                emit(BridgeEvent::Error {
-                    command: Some("connect".to_owned()),
-                    message: err.to_string(),
-                });
-                state.sync_tray_for_tunnel(TunnelStatusKind::Disconnected);
-                emit(BridgeEvent::TunnelState(
-                    TunnelStatePayload::from_health_state(&TunnelHealthState::Disconnected, None),
-                ));
-                return;
-            }
         }
-    } else {
-        let config = match state.proton.ensure_wg_key(false).await {
-            Ok(cfg) => cfg,
-            Err(err) => {
-                emit(BridgeEvent::Error {
-                    command: Some("connect".to_owned()),
-                    message: format!("Không thể cấp khóa WireGuard: {err}"),
-                });
-                state.sync_tray_for_tunnel(TunnelStatusKind::Disconnected);
-                emit(BridgeEvent::TunnelState(
-                    TunnelStatePayload::from_health_state(&TunnelHealthState::Disconnected, None),
-                ));
-                return;
+    };
+    let spec = match validate_and_build_conf(&server, &config) {
+        Ok((spec, _)) => spec,
+        Err(err) => {
+            if !*cancel_rx.borrow() {
+                emit_connect_failure(state, err.to_string(), emit);
             }
-        };
-        match validate_and_build_conf(&server, &config) {
-            Ok((spec, _)) => spec,
-            Err(err) => {
-                emit(BridgeEvent::Error {
-                    command: Some("connect".to_owned()),
-                    message: err.to_string(),
-                });
-                state.sync_tray_for_tunnel(TunnelStatusKind::Disconnected);
-                emit(BridgeEvent::TunnelState(
-                    TunnelStatePayload::from_health_state(&TunnelHealthState::Disconnected, None),
-                ));
-                return;
-            }
+            return;
         }
     };
 
     let req = ServiceRequest::Connect(spec.clone());
-    match state.pipe.send_request(&req, PIPE_CONNECT_TIMEOUT).await {
+    let pipe_res = tokio::select! {
+        biased;
+        _ = cancel_rx.changed() => return,
+        res = state.pipe.send_request(&req, PIPE_CONNECT_TIMEOUT) => res,
+    };
+    match pipe_res {
         Ok(ServiceResponse::Ok) => {
-            let (health, mut tunnel, _) = query_service_status(state.pipe.as_ref()).await;
-            if tunnel.status == TunnelStatusKind::Disconnected {
-                let fallback = ActiveTunnelInfo {
-                    server_name: spec.server_name,
-                    country: spec.country,
-                    entry_ip: spec.entry_ip,
-                    x25519_pubkey: spec.server_pubkey,
-                    address: spec.address,
-                    dns: spec.dns,
-                    port: spec.port,
-                    connected_at_unix: SystemTime::now()
-                        .duration_since(UNIX_EPOCH)
-                        .map(|d| d.as_secs() as i64)
-                        .unwrap_or(0),
-                };
-                tunnel = TunnelStatePayload::from_health_state(
-                    &TunnelHealthState::Connected(fallback),
-                    None,
-                );
-            }
-            emit(BridgeEvent::ServiceHealth {
-                healthy: health.healthy,
-                error: health.error,
-            });
-            state.sync_tray_for_tunnel(tunnel.status);
-            emit(BridgeEvent::TunnelState(tunnel.clone()));
-            if tunnel.status == TunnelStatusKind::Connected {
-                resolve_cached_public_ip(state, &mut tunnel).await;
-                if tunnel.live_public_ip.is_some() {
-                    emit(BridgeEvent::TunnelState(tunnel));
-                }
-            }
+            finish_connect_ok(state, spec, &cancel_rx, emit).await;
         }
         Ok(ServiceResponse::Status(health_state)) => {
-            let mut tunnel = TunnelStatePayload::from_health_state(&health_state, None);
-            state.sync_tray_for_tunnel(tunnel.status);
-            emit(BridgeEvent::TunnelState(tunnel.clone()));
-            if tunnel.status == TunnelStatusKind::Connected {
-                resolve_cached_public_ip(state, &mut tunnel).await;
-                if tunnel.live_public_ip.is_some() {
-                    emit(BridgeEvent::TunnelState(tunnel));
-                }
+            finish_connect_status(state, health_state, &cancel_rx, emit).await;
+        }
+        Ok(ServiceResponse::Error { code, message }) => {
+            if code != "CONNECT_CANCELLED" && !*cancel_rx.borrow() {
+                emit_connect_failure(state, message, emit);
             }
         }
-        Ok(ServiceResponse::Error { message, .. }) => {
-            emit(BridgeEvent::Error {
-                command: Some("connect".to_owned()),
-                message,
-            });
-            state.sync_tray_for_tunnel(TunnelStatusKind::Disconnected);
-            emit(BridgeEvent::TunnelState(
-                TunnelStatePayload::from_health_state(&TunnelHealthState::Disconnected, None),
-            ));
-        }
         Err(PipeError::Unavailable(err)) => {
-            emit(BridgeEvent::ServiceHealth {
-                healthy: false,
-                error: Some(err.clone()),
-            });
-            emit(BridgeEvent::Error {
-                command: Some("connect".to_owned()),
-                message: format!("Dịch vụ FreetonVPNService chưa sẵn sàng: {err}"),
-            });
-            state.sync_tray_for_tunnel(TunnelStatusKind::Disconnected);
-            emit(BridgeEvent::TunnelState(
-                TunnelStatePayload::from_health_state(&TunnelHealthState::Disconnected, None),
-            ));
+            if !*cancel_rx.borrow() {
+                emit(BridgeEvent::ServiceHealth {
+                    healthy: false,
+                    error: Some(err.clone()),
+                });
+                emit_connect_failure(
+                    state,
+                    format!("Dịch vụ FreetonVPNService chưa sẵn sàng: {err}"),
+                    emit,
+                );
+            }
         }
         Err(err) => {
-            emit(BridgeEvent::Error {
-                command: Some("connect".to_owned()),
-                message: err.to_string(),
-            });
-            let _ = Instant::now();
-            state.sync_tray_for_tunnel(TunnelStatusKind::Disconnected);
-            emit(BridgeEvent::TunnelState(
-                TunnelStatePayload::from_health_state(&TunnelHealthState::Disconnected, None),
-            ));
+            if !*cancel_rx.borrow() {
+                emit_connect_failure(state, err.to_string(), emit);
+            }
         }
     }
 }
 
 async fn handle_disconnect(state: &BridgeState, emit: &mut (dyn FnMut(BridgeEvent) + Send)) {
+    state.cancel_in_flight_connect();
     match state
         .pipe
         .send_request(&ServiceRequest::Disconnect, PIPE_CONTROL_TIMEOUT)
@@ -2081,6 +2308,7 @@ async fn handle_start_tray(state: &BridgeState, emit: &mut (dyn FnMut(BridgeEven
 }
 
 async fn handle_shutdown_on_exit(state: &BridgeState, emit: &mut (dyn FnMut(BridgeEvent) + Send)) {
+    state.cancel_in_flight_connect();
     state.shutdown_tray();
     let res = state
         .pipe
@@ -2744,5 +2972,289 @@ mod tests {
         let mut events = Vec::new();
         handle_command(&state, BridgeCommand::ShutdownOnExit, &mut |e| events.push(e)).await;
         assert!(events.iter().any(|e| matches!(e, BridgeEvent::ExitReady { error: None })));
+    }
+
+    struct TimedMockPipe {
+        responses: StdMutex<Vec<(Duration, Result<ServiceResponse, PipeError>)>>,
+        sent: StdMutex<Vec<ServiceRequest>>,
+    }
+
+    impl TimedMockPipe {
+        fn with_timed_responses(
+            responses: Vec<(Duration, Result<ServiceResponse, PipeError>)>,
+        ) -> Self {
+            Self {
+                responses: StdMutex::new(responses),
+                sent: StdMutex::new(Vec::new()),
+            }
+        }
+    }
+
+    impl PipeTransport for TimedMockPipe {
+        fn send_request<'a>(
+            &'a self,
+            req: &'a ServiceRequest,
+            _timeout: std::time::Duration,
+        ) -> PipeFuture<'a, Result<ServiceResponse, PipeError>> {
+            self.sent.lock().unwrap().push(req.clone());
+            let (delay, resp) = self.responses.lock().unwrap().remove(0);
+            Box::pin(async move {
+                if !delay.is_zero() {
+                    tokio::time::sleep(delay).await;
+                }
+                resp
+            })
+        }
+    }
+
+    fn valid_warp_profile(port: u16) -> WarpProfile {
+        WarpProfile {
+            private_key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".into(),
+            peer_public_key: "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=".into(),
+            address: "172.16.0.2/32".into(),
+            dns: "1.1.1.1, 1.0.0.1".into(),
+            endpoint_ip: "162.159.192.1".into(),
+            endpoint_port: port,
+            mtu: 1280,
+            account_id: "warp-1".into(),
+            account_type: "free".into(),
+            colo: Some("SIN".into()),
+            country: Some("SG".into()),
+            city: Some("Singapore".into()),
+            latitude: Some(1.35),
+            longitude: Some(103.82),
+            ping_ms: Some(15.0),
+        }
+    }
+
+    #[test]
+    fn warp_retry_ports_rotates_around_base_port() {
+        assert_eq!(warp_retry_ports(2408), [2408, 2408, 500, 4500]);
+        assert_eq!(warp_retry_ports(0), [2408, 2408, 500, 4500]);
+        assert_eq!(warp_retry_ports(500), [500, 500, 2408, 4500]);
+        assert_eq!(warp_retry_ports(4500), [4500, 4500, 2408, 500]);
+        assert_eq!(warp_retry_ports(1701), [1701, 1701, 2408, 4500]);
+    }
+
+    #[tokio::test]
+    async fn warp_connect_retries_on_early_timeout_and_succeeds() {
+        let wp = valid_warp_profile(2408);
+        let store = Arc::new(MemoryStore::default());
+        save_warp_profile(store.as_ref(), &wp).unwrap();
+        let node = wp.to_server_node();
+        let pipe = Arc::new(TimedMockPipe::with_timed_responses(vec![
+            // Attempt 1 hangs beyond attempt timeout -> triggers Disconnect
+            (Duration::from_millis(500), Ok(ServiceResponse::Ok)),
+            (Duration::ZERO, Ok(ServiceResponse::Ok)),
+            // Attempt 2 succeeds + query_service_status
+            (Duration::ZERO, Ok(ServiceResponse::Ok)),
+            (
+                Duration::ZERO,
+                Ok(ServiceResponse::Status(TunnelHealthState::Connected(
+                    sample_tunnel(&node.name, "162.159.192.1"),
+                ))),
+            ),
+        ]));
+        let state = BridgeState::for_test(
+            store,
+            pipe.clone(),
+            std::env::temp_dir().join("ft_warp_retry_ok.json"),
+            None,
+            None,
+        )
+        .with_warp_retry_timings(Duration::from_millis(40), Duration::from_millis(10));
+
+        let mut events = Vec::new();
+        handle_command(&state, BridgeCommand::Connect { server: node }, &mut |e| {
+            events.push(e)
+        })
+        .await;
+
+        let sent = pipe.sent.lock().unwrap();
+        let connect_ports: Vec<u16> = sent
+            .iter()
+            .filter_map(|r| match r {
+                ServiceRequest::Connect(s) => Some(s.port),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(connect_ports, vec![2408, 2408]);
+        assert!(sent
+            .iter()
+            .any(|r| matches!(r, ServiceRequest::Disconnect)));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            BridgeEvent::TunnelState(t)
+                if t.status == TunnelStatusKind::Connecting
+                    && t.reason
+                        .as_deref()
+                        .is_some_and(|r| r.contains("lần 2/4") && r.contains("2408"))
+        )));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            BridgeEvent::TunnelState(t) if t.status == TunnelStatusKind::Connected
+        )));
+        assert!(!events
+            .iter()
+            .any(|e| matches!(e, BridgeEvent::Error { .. })));
+    }
+
+    #[tokio::test]
+    async fn warp_connect_exhausts_four_attempts_and_rotates_ports() {
+        let wp = valid_warp_profile(2408);
+        let store = Arc::new(MemoryStore::default());
+        save_warp_profile(store.as_ref(), &wp).unwrap();
+        let node = wp.to_server_node();
+        let pipe = Arc::new(TimedMockPipe::with_timed_responses(vec![
+            (Duration::from_millis(500), Ok(ServiceResponse::Ok)),
+            (Duration::ZERO, Ok(ServiceResponse::Ok)),
+            (Duration::from_millis(500), Ok(ServiceResponse::Ok)),
+            (Duration::ZERO, Ok(ServiceResponse::Ok)),
+            (Duration::from_millis(500), Ok(ServiceResponse::Ok)),
+            (Duration::ZERO, Ok(ServiceResponse::Ok)),
+            (Duration::from_millis(500), Ok(ServiceResponse::Ok)),
+            (Duration::ZERO, Ok(ServiceResponse::Ok)),
+        ]));
+        let state = BridgeState::for_test(
+            store,
+            pipe.clone(),
+            std::env::temp_dir().join("ft_warp_retry_exhaust.json"),
+            None,
+            None,
+        )
+        .with_warp_retry_timings(Duration::from_millis(30), Duration::from_millis(10));
+
+        let mut events = Vec::new();
+        handle_command(&state, BridgeCommand::Connect { server: node }, &mut |e| {
+            events.push(e)
+        })
+        .await;
+
+        let connect_ports: Vec<u16> = pipe
+            .sent
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|r| match r {
+                ServiceRequest::Connect(s) => Some(s.port),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(connect_ports, vec![2408, 2408, 500, 4500]);
+        assert!(events.iter().any(|e| matches!(
+            e,
+            BridgeEvent::Error {
+                command: Some(cmd),
+                ..
+            } if cmd == "connect"
+        )));
+        assert!(matches!(
+            events.last(),
+            Some(BridgeEvent::TunnelState(t)) if t.status == TunnelStatusKind::Disconnected
+        ));
+    }
+
+    #[tokio::test]
+    async fn warp_connect_cancelled_by_disconnect_stops_retry_cleanly() {
+        let wp = valid_warp_profile(2408);
+        let store = Arc::new(MemoryStore::default());
+        save_warp_profile(store.as_ref(), &wp).unwrap();
+        let node = wp.to_server_node();
+        let pipe = Arc::new(TimedMockPipe::with_timed_responses(vec![
+            (Duration::from_millis(500), Ok(ServiceResponse::Ok)),
+            // Disconnect response
+            (Duration::ZERO, Ok(ServiceResponse::Ok)),
+            // Status query inside handle_disconnect
+            (Duration::ZERO, Ok(ServiceResponse::Status(TunnelHealthState::Disconnected))),
+        ]));
+        let state = Arc::new(
+            BridgeState::for_test(
+                store,
+                pipe.clone(),
+                std::env::temp_dir().join("ft_warp_retry_cancel.json"),
+                None,
+                None,
+            )
+            .with_warp_retry_timings(Duration::from_millis(80), Duration::from_millis(10)),
+        );
+
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let st_bg = Arc::clone(&state);
+        let connect_task = tokio::spawn(async move {
+            handle_command(&st_bg, BridgeCommand::Connect { server: node }, &mut |e| {
+                let _ = tx.send(e);
+            })
+            .await;
+        });
+
+        tokio::time::sleep(Duration::from_millis(15)).await;
+        let mut disc_events = Vec::new();
+        handle_command(&state, BridgeCommand::Disconnect, &mut |e| {
+            disc_events.push(e)
+        })
+        .await;
+        connect_task.await.unwrap();
+
+        let mut connect_events = Vec::new();
+        while let Ok(ev) = rx.try_recv() {
+            connect_events.push(ev);
+        }
+
+        let connect_count = pipe
+            .sent
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| matches!(r, ServiceRequest::Connect(_)))
+            .count();
+        assert_eq!(connect_count, 1);
+        assert!(!connect_events
+            .iter()
+            .any(|e| matches!(e, BridgeEvent::Error { .. })));
+        assert!(disc_events.iter().any(|e| matches!(
+            e,
+            BridgeEvent::TunnelState(t) if t.status == TunnelStatusKind::Disconnected
+        )));
+    }
+
+    #[tokio::test]
+    async fn warp_connect_fails_fast_when_service_unavailable() {
+        let wp = valid_warp_profile(2408);
+        let store = Arc::new(MemoryStore::default());
+        save_warp_profile(store.as_ref(), &wp).unwrap();
+        let node = wp.to_server_node();
+        let pipe = Arc::new(TimedMockPipe::with_timed_responses(vec![(
+            Duration::ZERO,
+            Err(PipeError::Unavailable("service down".into())),
+        )]));
+        let state = BridgeState::for_test(
+            store,
+            pipe.clone(),
+            std::env::temp_dir().join("ft_warp_retry_unavail.json"),
+            None,
+            None,
+        )
+        .with_warp_retry_timings(Duration::from_millis(40), Duration::from_millis(10));
+
+        let mut events = Vec::new();
+        handle_command(&state, BridgeCommand::Connect { server: node }, &mut |e| {
+            events.push(e)
+        })
+        .await;
+
+        let connect_count = pipe
+            .sent
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| matches!(r, ServiceRequest::Connect(_)))
+            .count();
+        assert_eq!(connect_count, 1);
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, BridgeEvent::ServiceHealth { healthy: false, .. })));
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, BridgeEvent::Error { .. })));
     }
 }
