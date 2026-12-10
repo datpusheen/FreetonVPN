@@ -22,6 +22,7 @@ class _GameModeScreenState extends State<GameModeScreen> {
   final _searchCtrl = TextEditingController();
   final _regionScrollCtrl = ScrollController();
   late int _lastStep;
+  bool _forward = true;
 
   @override
   void initState() {
@@ -145,8 +146,10 @@ class _GameModeScreenState extends State<GameModeScreen> {
       builder: (context, _) {
         final ctrl = widget.controller;
         final step = ctrl.gameStep;
-        final forward = step >= _lastStep;
-        _lastStep = step;
+        if (step != _lastStep) {
+          _forward = step > _lastStep;
+          _lastStep = step;
+        }
 
         return Material(
           color: scheme.surface,
@@ -155,7 +158,7 @@ class _GameModeScreenState extends State<GameModeScreen> {
             child: MotionEnter(
               key: ValueKey('game_step_$step'),
               enabled: ctrl.animationsEnabled,
-              beginOffset: Offset(forward ? 0.08 : -0.08, 0),
+              beginOffset: Offset(_forward ? 0.08 : -0.08, 0),
               duration: FreetonMotion.medium,
               child: switch (step) {
                 0 => _buildSelectGameStep(context, ctrl),

@@ -236,6 +236,13 @@ void main() {
     final backEnter = tester.widget<MotionEnter>(find.byType(MotionEnter));
     expect(backEnter.key, const ValueKey('game_step_0'));
     expect(backEnter.beginOffset.dx, lessThan(0));
+    await tester.pump(const Duration(milliseconds: 60));
+
+    // Rebuilding step 0 mid-backward-slide must not invert the slide direction.
+    await tester.enterText(find.byType(TextField), 'Val');
+    await tester.pump();
+    final stillBack = tester.widget<MotionEnter>(find.byType(MotionEnter));
+    expect(stillBack.beginOffset.dx, lessThan(0));
     await tester.pumpAndSettle();
 
     await tester.runAsync(ctrl.disposeController);

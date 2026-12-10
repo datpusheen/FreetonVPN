@@ -47,6 +47,26 @@ void main() {
       await tester.pump();
       expect(_barValue(tester), isNull);
     });
+
+    testWidgets('handles enabled toggling mid-flight and null transitions', (tester) async {
+      await tester.pumpWidget(bar(0.2));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(bar(0.8));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(_barValue(tester)!, lessThan(0.8));
+
+      // Disabling mid-animation snaps immediately to target.
+      await tester.pumpWidget(bar(0.8, enabled: false));
+      expect(_barValue(tester), closeTo(0.8, 1e-9));
+
+      // Indeterminate <-> determinate transitions cleanly without stale animation.
+      await tester.pumpWidget(bar(null, enabled: true));
+      await tester.pump();
+      expect(_barValue(tester), isNull);
+      await tester.pumpWidget(bar(0.3, enabled: true));
+      await tester.pump();
+      expect(_barValue(tester), closeTo(0.3, 1e-9));
+    });
   });
 
   group('MotionReveal', () {
@@ -76,6 +96,48 @@ void main() {
       await tester.pumpWidget(reveal(false));
       await tester.pumpAndSettle();
       expect(find.text('payload'), findsNothing);
+    });
+
+    testWidgets('collapses under loose width without overflow and keeps height > 0 during fade-out', (tester) async {
+      Widget buildLoose(bool visible) => MaterialApp(
+            home: Scaffold(
+              body: Column(
+                children: [
+                  MotionReveal(
+                    enabled: true,
+                    visible: visible,
+                    child: Material(
+                      child: Row(
+                        children: [
+                          const Icon(Icons.error_outline, size: 18),
+                          const SizedBox(width: 8),
+                          const Expanded(child: Text('Error banner message')),
+                          IconButton(onPressed: () {}, icon: const Icon(Icons.close)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+
+      await tester.pumpWidget(buildLoose(true));
+      await tester.pumpAndSettle();
+      final fullHeight = tester.getSize(find.byType(MotionReveal)).height;
+      expect(fullHeight, greaterThan(20));
+
+      await tester.pumpWidget(buildLoose(false));
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(tester.takeException(), isNull);
+      final midHeight = tester.getSize(find.byType(MotionReveal)).height;
+      expect(midHeight, greaterThan(0));
+      expect(midHeight, lessThan(fullHeight));
+      expect(find.text('Error banner message'), findsOneWidget);
+
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('Error banner message'), findsNothing);
     });
   });
 

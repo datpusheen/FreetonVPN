@@ -365,6 +365,12 @@ void main() {
     await tester.pump(const Duration(milliseconds: 600));
     expect(find.byKey(const Key('scan_progress_label')), findsNothing);
 
+    // Starting a second scan snaps to the new low progress without gliding backwards.
+    t.emit(const ScanProgressEvent(text: '● Đang đo ping: 3/60 máy chủ (5%)...', progress: 0.05));
+    await tester.pump();
+    await tester.pump();
+    expect(barValue(), closeTo(0.05, 0.001));
+
     await tester.runAsync(ctrl.disposeController);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -428,6 +434,39 @@ void main() {
     final filteredKey = tester.widget<MotionEnter>(find.byType(MotionEnter)).key;
     expect(filteredKey, isNot(equals(initialKey)));
     await tester.pumpAndSettle();
+
+    // Changing sort mode also triggers list enter transition.
+    await tester.tap(find.byKey(const Key('drawer_sort_button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(MenuItemButton, 'Ping'));
+    await tester.pumpAndSettle();
+    final sortedKey = tester.widget<MotionEnter>(find.byType(MotionEnter)).key;
+    expect(sortedKey, isNot(equals(filteredKey)));
+
+    await tester.runAsync(ctrl.disposeController);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('AppShell dismisses error banner with animations enabled without overflow', (tester) async {
+    final t = _ScreenTestTransport();
+    final ctrl = await _seededController(t, animations: true);
+
+    await tester.pumpWidget(_wrap(AppShell(controller: ctrl), ctrl));
+    await tester.pump();
+
+    t.emit(const BridgeErrorEvent(command: 'connect', message: 'Không thể tạo kết nối WireGuard'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.textContaining('Không thể tạo kết nối WireGuard'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Đóng thông báo'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(tester.takeException(), isNull);
+
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(tester.takeException(), isNull);
+    expect(find.textContaining('Không thể tạo kết nối WireGuard'), findsNothing);
 
     await tester.runAsync(ctrl.disposeController);
     await tester.pumpWidget(const SizedBox.shrink());

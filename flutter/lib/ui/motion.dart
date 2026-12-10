@@ -112,8 +112,9 @@ class _AnimatedProgressBarState extends State<AnimatedProgressBar>
   }
 }
 
-/// Reveals / collapses [child] with a size + fade transition.
-class MotionReveal extends StatelessWidget {
+/// Reveals / collapses [child] with a size + fade transition while
+/// preserving incoming width constraints and preventing interaction while hidden.
+class MotionReveal extends StatefulWidget {
   const MotionReveal({
     super.key,
     required this.enabled,
@@ -128,30 +129,101 @@ class MotionReveal extends StatelessWidget {
   final Alignment alignment;
 
   @override
-  Widget build(BuildContext context) {
-    if (!enabled) return visible ? child : const SizedBox.shrink();
-    return AnimatedSize(
+  State<MotionReveal> createState() => _MotionRevealState();
+}
+
+class _MotionRevealState extends State<MotionReveal> with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  late final CurvedAnimation _sizeAnim;
+  late final CurvedAnimation _fadeAnim;
+  Widget? _retainedChild;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
       duration: FreetonMotion.medium,
+      value: widget.visible ? 1 : 0,
+    );
+    _sizeAnim = CurvedAnimation(
+      parent: _ctrl,
       curve: FreetonMotion.emphasized,
-      alignment: alignment,
-      child: AnimatedSwitcher(
-        duration: FreetonMotion.medium,
-        switchInCurve: FreetonMotion.decelerate,
-        switchOutCurve: Curves.easeInCubic,
-        layoutBuilder: (current, previous) => Stack(
-          alignment: alignment,
-          clipBehavior: Clip.hardEdge,
-          children: [
-            // Outgoing children do not contribute to the size, so the
-            // AnimatedSize collapses while they fade out.
-            for (final p in previous)
-              Positioned(left: 0, right: 0, top: 0, child: p),
-            ?current,
-          ],
+      reverseCurve: FreetonMotion.emphasized,
+    );
+    _fadeAnim = CurvedAnimation(
+      parent: _ctrl,
+      curve: FreetonMotion.decelerate,
+      reverseCurve: Curves.easeInCubic,
+    );
+    _ctrl.addStatusListener((status) {
+      if (status == AnimationStatus.dismissed && !widget.visible && mounted) {
+        setState(() => _retainedChild = null);
+      }
+    });
+    if (widget.visible) {
+      _retainedChild = widget.child;
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant MotionReveal oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.enabled) {
+      _ctrl.stop();
+      _ctrl.value = widget.visible ? 1 : 0;
+      _retainedChild = widget.visible ? widget.child : null;
+      return;
+    }
+    if (widget.visible) {
+      _retainedChild = widget.child;
+      if (_ctrl.status != AnimationStatus.forward && _ctrl.value < 1) {
+        _ctrl.forward();
+      }
+    } else {
+      if (_ctrl.status != AnimationStatus.reverse && _ctrl.value > 0) {
+        _ctrl.reverse();
+      } else if (_ctrl.value == 0) {
+        _retainedChild = null;
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _sizeAnim.dispose();
+    _fadeAnim.dispose();
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.enabled) {
+      return widget.visible ? widget.child : const SizedBox.shrink();
+    }
+    final child = widget.visible ? widget.child : _retainedChild;
+    if (child == null) return const SizedBox.shrink();
+
+    return IgnorePointer(
+      ignoring: !widget.visible,
+      child: ExcludeFocus(
+        excluding: !widget.visible,
+        child: FadeTransition(
+          opacity: _fadeAnim,
+          child: ClipRect(
+            child: AnimatedBuilder(
+              animation: _sizeAnim,
+              builder: (context, inner) => Align(
+                alignment: widget.alignment,
+                heightFactor: _sizeAnim.value.clamp(0.0, 1.0),
+                widthFactor: null,
+                child: inner,
+              ),
+              child: child,
+            ),
+          ),
         ),
-        child: visible
-            ? KeyedSubtree(key: const ValueKey('motion_reveal_on'), child: child)
-            : const SizedBox.shrink(key: ValueKey('motion_reveal_off')),
       ),
     );
   }
