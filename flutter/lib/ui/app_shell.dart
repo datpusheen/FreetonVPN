@@ -1,7 +1,12 @@
 // ignore_for_file: deprecated_member_use
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:freeton_flutter/bridge/models.dart';
 import 'package:freeton_flutter/state/app_controller.dart';
 import 'package:freeton_flutter/ui/accounts_sheet.dart';
+import 'package:freeton_flutter/ui/dialogs.dart';
+import 'package:freeton_flutter/ui/game_mode_screen.dart';
 import 'package:freeton_flutter/ui/home_screen.dart';
 import 'package:freeton_flutter/ui/login_screen.dart';
 import 'package:freeton_flutter/ui/server_drawer_screen.dart';
@@ -16,6 +21,7 @@ class AppShell extends StatefulWidget {
     this.drawerBuilder,
     this.onOpenSettings,
     this.onOpenAccounts,
+    this.enableNativeWindowIntegration = false,
   });
 
   final AppController controller;
@@ -23,14 +29,19 @@ class AppShell extends StatefulWidget {
   final WidgetBuilder? drawerBuilder;
   final VoidCallback? onOpenSettings;
   final VoidCallback? onOpenAccounts;
+  final bool enableNativeWindowIntegration;
 
   @override
   State<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends State<AppShell> with SingleTickerProviderStateMixin {
+class _AppShellState extends State<AppShell>
+    with SingleTickerProviderStateMixin, WindowListener {
   final _navKey = GlobalKey<NavigatorState>();
   late final AnimationController _spinCtrl;
+  StreamSubscription<TrayActionKind>? _traySub;
+  bool _showingUpdateDialog = false;
+  bool _showingErrorDialog = false;
 
   @override
   void initState() {
@@ -39,20 +50,96 @@ class _AppShellState extends State<AppShell> with SingleTickerProviderStateMixin
       vsync: this,
       duration: const Duration(milliseconds: 900),
     );
-    widget.controller.addListener(_syncSpin);
+    widget.controller.addListener(_onControllerChanged);
+    _traySub = widget.controller.trayActions.listen(_handleTrayAction);
+    if (widget.enableNativeWindowIntegration) {
+      windowManager.addListener(this);
+      unawaited(windowManager.setPreventClose(true));
+      unawaited(widget.controller.startTray());
+    }
   }
 
-  void _syncSpin() {
+  void _onControllerChanged() {
     if (widget.controller.isScanning && widget.controller.animationsEnabled) {
       if (!_spinCtrl.isAnimating) _spinCtrl.repeat();
     } else if (_spinCtrl.isAnimating) {
       _spinCtrl.stop();
     }
+
+    if (widget.controller.availableUpdate != null &&
+        widget.controller.updateDialogOpen &&
+        !_showingUpdateDialog) {
+      _showingUpdateDialog = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted) {
+          _showingUpdateDialog = false;
+          return;
+        }
+        await showUpdateDialog(context, widget.controller);
+        _showingUpdateDialog = false;
+      });
+    }
+
+    if (widget.controller.errorDetail != null && !_showingErrorDialog) {
+      _showingErrorDialog = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted) {
+          _showingErrorDialog = false;
+          return;
+        }
+        await showErrorDetailDialog(context, widget.controller);
+        _showingErrorDialog = false;
+      });
+    }
+  }
+
+  @override
+  void onWindowClose() {
+    if (widget.enableNativeWindowIntegration) {
+      unawaited(windowManager.hide());
+    }
+  }
+
+  Future<void> _handleTrayAction(TrayActionKind action) async {
+    switch (action) {
+      case TrayActionKind.openWindow:
+        if (widget.enableNativeWindowIntegration) {
+          await windowManager.show();
+          await windowManager.focus();
+        }
+      case TrayActionKind.toggleVpn:
+        await widget.controller.toggleVpn();
+      case TrayActionKind.openSettings:
+        if (widget.enableNativeWindowIntegration) {
+          await windowManager.show();
+          await windowManager.focus();
+        }
+        if (mounted) _openSettings();
+      case TrayActionKind.openAbout:
+        if (widget.enableNativeWindowIntegration) {
+          await windowManager.show();
+          await windowManager.focus();
+        }
+        if (mounted) {
+          unawaited(showAboutFreetonDialog(context, widget.controller));
+        }
+      case TrayActionKind.exit:
+        await widget.controller.shutdownOnExit();
+        await widget.controller.disposeController();
+        if (widget.enableNativeWindowIntegration) {
+          await windowManager.setPreventClose(false);
+          await windowManager.destroy();
+        }
+    }
   }
 
   @override
   void dispose() {
-    widget.controller.removeListener(_syncSpin);
+    if (widget.enableNativeWindowIntegration) {
+      windowManager.removeListener(this);
+    }
+    _traySub?.cancel();
+    widget.controller.removeListener(_onControllerChanged);
     _spinCtrl.dispose();
     super.dispose();
   }
@@ -62,7 +149,25 @@ class _AppShellState extends State<AppShell> with SingleTickerProviderStateMixin
     if (nav == null) return;
     final builder = widget.drawerBuilder ??
         (_) => ServerDrawerScreen(controller: widget.controller);
+    nav.popUntil((route) => route.isFirst);
     nav.push(MaterialPageRoute<void>(builder: builder));
+  }
+
+  void _openGameMode() {
+    final ctrl = widget.controller;
+    if (!ctrl.hasAnyProvider) {
+      ctrl.openLoginFromAccounts();
+      return;
+    }
+    final nav = _navKey.currentState;
+    if (nav == null) return;
+    ctrl.openGameModeReset();
+    nav.popUntil((route) => route.isFirst);
+    nav.push(
+      MaterialPageRoute<void>(
+        builder: (_) => GameModeScreen(controller: ctrl),
+      ),
+    );
   }
 
   void _openSettings() {
@@ -70,11 +175,24 @@ class _AppShellState extends State<AppShell> with SingleTickerProviderStateMixin
       widget.onOpenSettings!();
       return;
     }
+    final nav = _navKey.currentState;
+    if (nav != null && widget.controller.canEnterHome) {
+      nav.popUntil((route) => route.isFirst);
+      nav.push(
+        MaterialPageRoute<void>(
+          builder: (_) => SettingsScreen(controller: widget.controller),
+        ),
+      );
+      return;
+    }
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (_) => SettingsSheet(controller: widget.controller),
+      builder: (_) => SizedBox(
+        height: MediaQuery.of(context).size.height * 0.85,
+        child: SettingsScreen(controller: widget.controller),
+      ),
     );
   }
 
@@ -149,6 +267,16 @@ class _AppShellState extends State<AppShell> with SingleTickerProviderStateMixin
                         ),
                       ),
                       IconButton(
+                        tooltip: 'Game Mode — Đo ping tối ưu cho game',
+                        onPressed: _openGameMode,
+                        iconSize: 20,
+                        visualDensity: VisualDensity.compact,
+                        icon: Icon(
+                          Icons.sports_esports_rounded,
+                          color: ctrl.gameScanning ? scheme.primary : scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      IconButton(
                         tooltip: 'Quét lại danh sách máy chủ',
                         onPressed: ctrl.isScanning ? null : ctrl.scanServers,
                         iconSize: 20,
@@ -192,7 +320,7 @@ class _AppShellState extends State<AppShell> with SingleTickerProviderStateMixin
                         ),
                       ),
                       IconButton(
-                        tooltip: 'Cài đặt giao diện',
+                        tooltip: 'Cài Đặt Hệ Thống',
                         onPressed: _openSettings,
                         iconSize: 20,
                         visualDensity: VisualDensity.compact,
@@ -203,7 +331,11 @@ class _AppShellState extends State<AppShell> with SingleTickerProviderStateMixin
                       ),
                       IconButton(
                         tooltip: 'Thu nhỏ',
-                        onPressed: () => windowManager.minimize(),
+                        onPressed: () {
+                          if (widget.enableNativeWindowIntegration) {
+                            windowManager.minimize();
+                          }
+                        },
                         iconSize: 18,
                         visualDensity: VisualDensity.compact,
                         icon: Icon(
@@ -212,8 +344,14 @@ class _AppShellState extends State<AppShell> with SingleTickerProviderStateMixin
                         ),
                       ),
                       IconButton(
-                        tooltip: 'Đóng',
-                        onPressed: () => windowManager.close(),
+                        tooltip: widget.enableNativeWindowIntegration
+                            ? 'Thu gọn xuống khay hệ thống'
+                            : 'Đóng',
+                        onPressed: () {
+                          if (widget.enableNativeWindowIntegration) {
+                            windowManager.hide();
+                          }
+                        },
                         iconSize: 18,
                         visualDensity: VisualDensity.compact,
                         icon: Icon(

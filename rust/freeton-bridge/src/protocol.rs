@@ -1,8 +1,14 @@
 use freeton_core::api::{ServerNode, UserLocation};
-use freeton_core::storage::UiThemeMode;
+use freeton_core::game_mode::{
+    DirectProbeResult, GameProbeProtocol, GameRecommendation, GameRegionGroup, GAME_CATALOG,
+};
+use freeton_core::storage::{ClientConfig, UiThemeMode};
+use freeton_core::updater::UpdateInfo;
 use freeton_core::warp::WarpProfile;
 use freeton_core::wg::{ActiveTunnelInfo, TunnelHealthState};
 use serde::{Deserialize, Serialize};
+
+use crate::tray::TrayActionKind;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -34,6 +40,56 @@ pub enum BridgeCommand {
     },
     WarpRegister,
     WarpDelete,
+    ImportWarpConf,
+    SaveSettings {
+        private_key: String,
+        address: String,
+        dns: String,
+        port: String,
+        animations_enabled: bool,
+        auto_check_update: bool,
+        debug_mode: bool,
+        custom_update_url: String,
+        allow_lan_access: bool,
+        excluded_ips: String,
+        ui_theme: UiThemeMode,
+        #[serde(default)]
+        startup_enabled: Option<bool>,
+    },
+    FetchWgKey,
+    ImportWgConf,
+    ExportWgConf {
+        server: ServerNode,
+    },
+    RepairService,
+    CheckUpdate {
+        #[serde(default)]
+        manual: bool,
+        #[serde(default)]
+        custom_url: Option<String>,
+    },
+    DownloadUpdate {
+        info: UpdateInfo,
+    },
+    CancelUpdateDownload,
+    StartGameBenchmark {
+        generation: u64,
+        game_id: String,
+        server_id: String,
+        candidates: Vec<ServerNode>,
+        #[serde(default)]
+        user_location: Option<[f64; 2]>,
+    },
+    CancelGameBenchmark {
+        generation: u64,
+    },
+    OpenUrl {
+        url: String,
+    },
+    OpenLogFolder,
+    OpenRealtimeLogCli,
+    StartTray,
+    ShutdownOnExit,
 }
 
 fn default_true() -> bool {
@@ -152,12 +208,186 @@ impl TunnelStatePayload {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClientConfigPayload {
+    pub private_key: String,
+    pub public_key: String,
+    pub expiration: i64,
+    pub address: String,
+    pub dns: String,
+    pub port: String,
+    pub animations_enabled: bool,
+    pub auto_check_update: bool,
+    pub debug_mode: bool,
+    pub custom_update_url: String,
+    pub allow_lan_access: bool,
+    pub excluded_ips: String,
+    pub ui_theme: UiThemeMode,
+}
+
+impl From<&ClientConfig> for ClientConfigPayload {
+    fn from(cfg: &ClientConfig) -> Self {
+        Self {
+            private_key: cfg.private_key.clone(),
+            public_key: cfg.public_key.clone(),
+            expiration: cfg.expiration,
+            address: cfg.address.clone(),
+            dns: cfg.dns.clone(),
+            port: cfg.port.clone(),
+            animations_enabled: cfg.animations_enabled,
+            auto_check_update: cfg.auto_check_update,
+            debug_mode: cfg.debug_mode,
+            custom_update_url: cfg.custom_update_url.clone(),
+            allow_lan_access: cfg.allow_lan_access,
+            excluded_ips: cfg.excluded_ips.clone(),
+            ui_theme: cfg.ui_theme,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GameServerTargetPayload {
+    pub id: String,
+    pub display_name: String,
+    pub region: String,
+    pub probe_host: String,
+    pub probe_port: u16,
+    pub protocol: String,
+    pub latitude: f64,
+    pub longitude: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GameProfilePayload {
+    pub id: String,
+    pub display_name: String,
+    pub servers: Vec<GameServerTargetPayload>,
+}
+
+pub fn game_catalog_payload() -> Vec<GameProfilePayload> {
+    GAME_CATALOG
+        .iter()
+        .map(|g| GameProfilePayload {
+            id: g.id.to_owned(),
+            display_name: g.display_name.to_owned(),
+            servers: g
+                .servers
+                .iter()
+                .map(|s| GameServerTargetPayload {
+                    id: s.id.to_owned(),
+                    display_name: s.display_name.to_owned(),
+                    region: match s.region {
+                        GameRegionGroup::Asia => "asia".to_owned(),
+                        GameRegionGroup::Europe => "europe".to_owned(),
+                        GameRegionGroup::Americas => "americas".to_owned(),
+                    },
+                    probe_host: s.probe_host.to_owned(),
+                    probe_port: s.probe_port,
+                    protocol: match s.protocol {
+                        GameProbeProtocol::HttpKeepAlive => "http_keep_alive".to_owned(),
+                        GameProbeProtocol::MinecraftSlp => "minecraft_slp".to_owned(),
+                    },
+                    latitude: s.latitude,
+                    longitude: s.longitude,
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DirectProbePayload {
+    pub samples_ms: Vec<f64>,
+    pub median_ms: Option<f64>,
+    pub jitter_ms: Option<f64>,
+    pub error: Option<String>,
+}
+
+impl From<&DirectProbeResult> for DirectProbePayload {
+    fn from(res: &DirectProbeResult) -> Self {
+        Self {
+            samples_ms: res.samples_ms.clone(),
+            median_ms: res.median_ms,
+            jitter_ms: res.jitter_ms,
+            error: res.error.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NodeGameProbePayload {
+    pub server: ServerNode,
+    pub handshake_ms: Option<f64>,
+    pub samples_ms: Vec<f64>,
+    pub median_ms: Option<f64>,
+    pub jitter_ms: Option<f64>,
+    pub error: Option<String>,
+    pub attempts: u8,
+}
+
+impl From<&freeton_core::game_mode::NodeGameProbeResult> for NodeGameProbePayload {
+    fn from(res: &freeton_core::game_mode::NodeGameProbeResult) -> Self {
+        Self {
+            server: res.server.clone(),
+            handshake_ms: res.handshake_ms,
+            samples_ms: res.samples_ms.clone(),
+            median_ms: res.median_ms,
+            jitter_ms: res.jitter_ms,
+            error: res.error.clone(),
+            attempts: res.attempts,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum GameRecommendationPayload {
+    UseVpn {
+        node_index: usize,
+        ping_ms: f64,
+        delta_ms: f64,
+    },
+    KeepDirect {
+        direct_ms: f64,
+        best_vpn_ms: Option<f64>,
+        delta_ms: Option<f64>,
+    },
+    NoReachablePath,
+}
+
+impl From<&GameRecommendation> for GameRecommendationPayload {
+    fn from(rec: &GameRecommendation) -> Self {
+        match *rec {
+            GameRecommendation::UseVpn {
+                node_index,
+                ping_ms,
+                delta_ms,
+            } => Self::UseVpn {
+                node_index,
+                ping_ms,
+                delta_ms,
+            },
+            GameRecommendation::KeepDirect {
+                direct_ms,
+                best_vpn_ms,
+                delta_ms,
+            } => Self::KeepDirect {
+                direct_ms,
+                best_vpn_ms,
+                delta_ms,
+            },
+            GameRecommendation::NoReachablePath => Self::NoReachablePath,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum BridgeEvent {
     InitState {
         is_logged_in: bool,
         account: Option<String>,
+        app_version: String,
         ui_theme: UiThemeMode,
         animations_enabled: bool,
         windows_accent_rgb: Option<[u8; 3]>,
@@ -166,6 +396,9 @@ pub enum BridgeEvent {
         warp: Option<WarpSummary>,
         service_health: ServiceHealthPayload,
         tunnel_state: TunnelStatePayload,
+        client_config: ClientConfigPayload,
+        startup_enabled: bool,
+        game_catalog: Vec<GameProfilePayload>,
     },
     ServiceHealth {
         healthy: bool,
@@ -217,6 +450,72 @@ pub enum BridgeEvent {
     WarpUpdated {
         warp: Option<WarpSummary>,
         server_node: Option<ServerNode>,
+        error: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        notice: Option<String>,
+    },
+    SettingsSaved {
+        client_config: ClientConfigPayload,
+        startup_enabled: bool,
+        warning: Option<String>,
+    },
+    WgKeyFetched {
+        private_key: String,
+        public_key: String,
+        expiration: i64,
+        address: String,
+        error: Option<String>,
+    },
+    WgConfImported {
+        private_key: String,
+        address: Option<String>,
+        dns: Option<String>,
+        cancelled: bool,
+        error: Option<String>,
+    },
+    ConfExported {
+        path: Option<String>,
+        cancelled: bool,
+        error: Option<String>,
+    },
+    ServiceRepairStatus {
+        phase: String,
+        error: Option<String>,
+        detail: Option<String>,
+    },
+    UpdateCheckResult {
+        manual: bool,
+        available: bool,
+        info: Option<UpdateInfo>,
+        message: String,
+        error: Option<String>,
+    },
+    UpdateDownloadProgress {
+        downloaded_bytes: u64,
+        total_bytes: u64,
+        progress: f32,
+    },
+    UpdateDownloadFinished {
+        launched_installer: bool,
+        opened_browser_url: Option<String>,
+        cancelled: bool,
+        error: Option<String>,
+    },
+    GameBenchmarkUpdate {
+        generation: u64,
+        stage: String,
+        status_text: Option<String>,
+        index: Option<usize>,
+        total: Option<usize>,
+        direct: Option<DirectProbePayload>,
+        node_result: Option<NodeGameProbePayload>,
+        recommendation: Option<GameRecommendationPayload>,
+        error: Option<String>,
+    },
+    TrayAction {
+        action: TrayActionKind,
+    },
+    ExitReady {
         error: Option<String>,
     },
     Error {

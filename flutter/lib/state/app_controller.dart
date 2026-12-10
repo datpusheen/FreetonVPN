@@ -16,6 +16,29 @@ enum ServerSortMode {
   final String label;
 }
 
+class DevModeTapTracker {
+  int _count = 0;
+  DateTime? _lastTapAt;
+
+  void reset() {
+    _count = 0;
+    _lastTapAt = null;
+  }
+
+  bool registerTap([DateTime? now]) {
+    final ts = now ?? DateTime.now();
+    final within =
+        _lastTapAt != null && ts.difference(_lastTapAt!) <= const Duration(seconds: 3);
+    _count = within ? _count + 1 : 1;
+    _lastTapAt = ts;
+    if (_count >= 10) {
+      reset();
+      return true;
+    }
+    return false;
+  }
+}
+
 class AppController extends ChangeNotifier {
   AppController(this._transport, {this.enablePolling = true});
 
@@ -25,10 +48,16 @@ class AppController extends ChangeNotifier {
   StreamSubscription<BridgeEvent>? _sub;
   Timer? _pollTimer;
   Timer? _sessionTimer;
+  Timer? _autoUpdateTimer;
+  final _trayActionCtrl = StreamController<TrayActionKind>.broadcast();
+  final _devTapTracker = DevModeTapTracker();
+
+  Stream<TrayActionKind> get trayActions => _trayActionCtrl.stream;
 
   bool initialized = false;
   bool isLoggedIn = false;
   String? activeAccount;
+  String appVersion = '3.3.0';
   FreetonThemeMode themeMode = FreetonThemeMode.teal;
   bool animationsEnabled = true;
   Color? windowsAccent;
@@ -37,9 +66,13 @@ class AppController extends ChangeNotifier {
   ServerNode? selectedServer;
   WarpSummary? warp;
   bool warpBusy = false;
+  String? warpNotice;
   ServiceHealth serviceHealth = const ServiceHealth(healthy: true);
   TunnelState tunnelState = const TunnelState(status: TunnelStatus.disconnected);
   Duration sessionDuration = Duration.zero;
+  ClientConfigModel clientConfig = const ClientConfigModel();
+  bool startupEnabled = false;
+  List<GameProfileModel> gameCatalog = const [];
 
   bool isScanning = false;
   String? scanStatusText;
@@ -53,12 +86,58 @@ class AppController extends ChangeNotifier {
   String? loginCaptchaMessage;
   String? lastErrorMessage;
   String? lastErrorCommand;
+  ErrorDetailInfo? errorDetail;
   bool _manualLoginScreen = false;
   int? _activeSessionStartUnix;
+
+  // Settings / WG state
+  bool settingsSaving = false;
+  String? settingsNotice;
+  bool settingsNoticeIsError = false;
+  bool fetchingWgKey = false;
+  bool importingWgConf = false;
+  WgConfImportedEvent? lastImportedWgConf;
+  WgKeyFetchedEvent? lastFetchedWgKey;
+  bool exportingConf = false;
+  String? exportNotice;
+
+  // Service repair state
+  ServiceRepairPhase repairPhase = ServiceRepairPhase.idle;
+  String? repairError;
+  String? repairDetail;
+
+  // Auto-updater state
+  bool updateChecking = false;
+  String? updateCheckMessage;
+  UpdateInfoModel? availableUpdate;
+  bool updateDialogOpen = false;
+  bool updateDownloading = false;
+  int updateDownloadedBytes = 0;
+  int updateTotalBytes = 0;
+  double updateProgress = 0.0;
+  String? updateError;
+
+  // Game Mode state
+  int gameStep = 0; // 0: SelectGame, 1: SelectServer, 2: Benchmark
+  String gameSearchQuery = '';
+  String selectedGameId = 'valorant';
+  String selectedGameServerId = 'ap-hongkong';
+  GameRegionGroup? gameRegionFilter = GameRegionGroup.asia;
+  bool gameScanning = false;
+  int gameGeneration = 0;
+  String gameStatusText = '';
+  int gameProgressDone = 0;
+  int gameProgressTotal = 0;
+  DirectProbeResultModel? gameDirectResult;
+  List<NodeGameProbeResultModel> gameNodeResults = const [];
+  GameRecommendationModel? gameRecommendation;
+  String? gameError;
+  bool pendingGameScanAfterDisconnect = false;
 
   bool get hasAnyProvider => isLoggedIn || warp != null;
   bool get canEnterHome => hasAnyProvider && !_manualLoginScreen;
   bool get showBackOnLogin => hasAnyProvider && _manualLoginScreen;
+  bool get debugMode => clientConfig.debugMode;
 
   Future<void> initialize() async {
     _sub = _transport.events.listen(_handleEvent);
@@ -78,6 +157,7 @@ class AppController extends ChangeNotifier {
         initialized = true;
         isLoggedIn = event.isLoggedIn;
         activeAccount = event.account;
+        appVersion = event.appVersion;
         themeMode = event.uiTheme;
         animationsEnabled = event.animationsEnabled;
         windowsAccent = event.windowsAccentColor;
@@ -85,13 +165,30 @@ class AppController extends ChangeNotifier {
         servers = event.servers;
         warp = event.warp;
         serviceHealth = event.serviceHealth;
+        clientConfig = event.clientConfig.copyWith(
+          uiTheme: event.uiTheme,
+          animationsEnabled: event.animationsEnabled,
+        );
+        startupEnabled = event.startupEnabled;
+        if (event.gameCatalog.isNotEmpty) {
+          gameCatalog = event.gameCatalog;
+        }
         _updateTunnelState(event.tunnelState);
         selectedServer ??= bestServer(servers);
         if (isLoggedIn && servers.isEmpty) {
           scanServers();
         }
+        if (enablePolling && clientConfig.autoCheckUpdate && _autoUpdateTimer == null) {
+          _autoUpdateTimer = Timer(const Duration(seconds: 3), () {
+            checkForUpdates(manual: false);
+          });
+        }
       case ServiceHealthEvent():
         serviceHealth = ServiceHealth(healthy: event.healthy, error: event.error);
+        if (event.healthy && repairPhase == ServiceRepairPhase.launching) {
+          repairPhase = ServiceRepairPhase.succeeded;
+          repairError = null;
+        }
       case TunnelStateEvent():
         _updateTunnelState(event.tunnelState);
       case LoginStatusEvent():
@@ -130,6 +227,13 @@ class AppController extends ChangeNotifier {
         loginErrorMessage = event.message;
         loginStatusText = event.message;
         loginStatusLevel = NoticeLevel.error;
+        if (clientConfig.debugMode && event.detail.isNotEmpty) {
+          errorDetail = ErrorDetailInfo(
+            title: event.title,
+            message: event.message,
+            detail: event.detail,
+          );
+        }
       case LoggedOutEvent():
         isLoggedIn = false;
         activeAccount = null;
@@ -163,15 +267,28 @@ class AppController extends ChangeNotifier {
         scanStatusText = event.message;
         lastErrorMessage = event.message;
         lastErrorCommand = 'scan_servers';
+        if (clientConfig.debugMode && event.detail.isNotEmpty) {
+          errorDetail = ErrorDetailInfo(
+            title: 'Lỗi quét máy chủ',
+            message: event.message,
+            detail: event.detail,
+          );
+        }
       case PrefsUpdatedEvent():
         themeMode = event.uiTheme;
         animationsEnabled = event.animationsEnabled;
+        clientConfig = clientConfig.copyWith(
+          uiTheme: event.uiTheme,
+          animationsEnabled: event.animationsEnabled,
+        );
       case WarpUpdatedEvent():
         warpBusy = false;
         if (event.error != null) {
+          warpNotice = event.error;
           lastErrorMessage = event.error;
           lastErrorCommand = 'warp';
         } else {
+          warpNotice = event.notice;
           warp = event.warp;
           if (event.serverNode != null) {
             final updated = servers.where((s) => !s.isWarp).toList()..add(event.serverNode!);
@@ -186,10 +303,93 @@ class AppController extends ChangeNotifier {
             }
           }
         }
+      case SettingsSavedEvent():
+        settingsSaving = false;
+        clientConfig = event.clientConfig;
+        themeMode = event.clientConfig.uiTheme;
+        animationsEnabled = event.clientConfig.animationsEnabled;
+        startupEnabled = event.startupEnabled;
+        settingsNoticeIsError = event.warning != null;
+        settingsNotice = event.warning ?? 'Đã lưu & áp dụng cài đặt!';
+      case WgKeyFetchedEvent():
+        fetchingWgKey = false;
+        if (event.error != null) {
+          settingsNoticeIsError = true;
+          settingsNotice = 'Không thể cấp Key WireGuard: ${event.error}';
+        } else {
+          lastFetchedWgKey = event;
+          clientConfig = clientConfig.copyWith(
+            privateKey: event.privateKey,
+            publicKey: event.publicKey,
+            expiration: event.expiration,
+            address: event.address.isNotEmpty ? event.address : clientConfig.address,
+          );
+          settingsNoticeIsError = false;
+          settingsNotice = 'Đã cấp Key WireGuard mới thành công!';
+        }
+      case WgConfImportedEvent():
+        importingWgConf = false;
+        if (event.error != null) {
+          settingsNoticeIsError = true;
+          settingsNotice = event.error;
+        } else if (!event.cancelled) {
+          lastImportedWgConf = event;
+          settingsNoticeIsError = false;
+          settingsNotice = 'Đã đọc thông số từ .conf — bấm "Lưu & Áp dụng" để ghi nhận.';
+        }
+      case ConfExportedEvent():
+        exportingConf = false;
+        if (event.error != null) {
+          exportNotice = 'Lỗi xuất .conf: ${event.error}';
+        } else if (!event.cancelled && event.path != null) {
+          exportNotice = 'Đã xuất cấu hình tới ${event.path}';
+        }
+      case ServiceRepairStatusEvent():
+        repairPhase = event.phase;
+        repairError = event.error;
+        repairDetail = event.detail;
+      case UpdateCheckResultEvent():
+        updateChecking = false;
+        updateCheckMessage = event.message;
+        if (event.available && event.info != null) {
+          availableUpdate = event.info;
+          updateError = null;
+          updateDialogOpen = true;
+        } else if (event.manual && event.error != null) {
+          updateError = event.error;
+        }
+      case UpdateDownloadProgressEvent():
+        updateDownloading = true;
+        updateDownloadedBytes = event.downloadedBytes;
+        updateTotalBytes = event.totalBytes;
+        updateProgress = event.progress;
+      case UpdateDownloadFinishedEvent():
+        updateDownloading = false;
+        if (event.cancelled) {
+          updateCheckMessage = 'Đã hủy tải bản cập nhật.';
+        } else if (event.error != null) {
+          updateError = event.error;
+        } else if (event.launchedInstaller || event.openedBrowserUrl != null) {
+          updateDialogOpen = false;
+        }
+      case GameBenchmarkUpdateEvent():
+        if (event.generation == gameGeneration) {
+          _handleGameBenchmarkEvent(event);
+        }
+      case TrayActionEvent():
+        if (event.action != null && !_trayActionCtrl.isClosed) {
+          _trayActionCtrl.add(event.action!);
+        }
+      case ExitReadyEvent():
+        break;
       case BridgeErrorEvent():
         isLoggingIn = false;
         isScanning = false;
         warpBusy = false;
+        settingsSaving = false;
+        fetchingWgKey = false;
+        importingWgConf = false;
+        exportingConf = false;
         if (tunnelState.isConnecting || tunnelState.isDisconnecting) {
           tunnelState = const TunnelState(status: TunnelStatus.disconnected);
         }
@@ -197,6 +397,53 @@ class AppController extends ChangeNotifier {
         lastErrorCommand = event.command;
     }
     notifyListeners();
+  }
+
+  void _handleGameBenchmarkEvent(GameBenchmarkUpdateEvent event) {
+    if (event.statusText != null) {
+      gameStatusText = event.statusText!;
+    }
+    if (event.index != null) {
+      gameProgressDone = event.index!;
+    }
+    if (event.total != null) {
+      gameProgressTotal = event.total!;
+    }
+    switch (event.stage) {
+      case 'direct_complete':
+        gameDirectResult = event.direct;
+      case 'node_complete':
+        if (event.nodeResult != null) {
+          final updated = List<NodeGameProbeResultModel>.from(gameNodeResults)
+            ..add(event.nodeResult!);
+          gameNodeResults = updated;
+        }
+      case 'finished':
+        gameScanning = false;
+        if (event.direct != null) {
+          gameDirectResult = event.direct;
+        }
+        final sorted = List<NodeGameProbeResultModel>.from(gameNodeResults);
+        sortGameNodeResults(sorted);
+        gameNodeResults = sorted;
+        gameRecommendation = event.recommendation;
+      case 'error':
+        gameScanning = false;
+        gameError = event.error ?? 'Lỗi khi đo ping Game Mode.';
+    }
+  }
+
+  static void sortGameNodeResults(List<NodeGameProbeResultModel> list) {
+    list.sort((a, b) {
+      final am = a.medianMs;
+      final bm = b.medianMs;
+      if (am == null && bm == null) return 0;
+      if (am == null) return 1;
+      if (bm == null) return -1;
+      final aScore = am + (a.jitterMs ?? 0) * 0.25;
+      final bScore = bm + (b.jitterMs ?? 0) * 0.25;
+      return aScore.compareTo(bScore);
+    });
   }
 
   void _updateTunnelState(TunnelState next) {
@@ -231,6 +478,11 @@ class AppController extends ChangeNotifier {
       _sessionTimer = null;
       _activeSessionStartUnix = null;
       sessionDuration = Duration.zero;
+    }
+    if (pendingGameScanAfterDisconnect &&
+        effective.status == TunnelStatus.disconnected) {
+      pendingGameScanAfterDisconnect = false;
+      startGameBenchmark();
     }
   }
 
@@ -268,8 +520,12 @@ class AppController extends ChangeNotifier {
     final q = query.trim().toLowerCase();
     final c = countryCode?.trim().toUpperCase();
     final out = servers.where((s) {
-      if (c != null && c.isNotEmpty && s.country.toUpperCase() != c) {
-        return false;
+      if (c != null && c.isNotEmpty) {
+        if (c == '__WARP__') {
+          if (!s.isWarp) return false;
+        } else if (s.country.toUpperCase() != c) {
+          return false;
+        }
       }
       if (q.isEmpty) return true;
       return s.name.toLowerCase().contains(q) ||
@@ -411,19 +667,271 @@ class AppController extends ChangeNotifier {
 
   Future<void> registerWarp() async {
     warpBusy = true;
+    warpNotice = null;
     notifyListeners();
     await _transport.send(const {'type': 'warp_register'});
   }
 
+  Future<void> importWarpConf() async {
+    warpBusy = true;
+    warpNotice = null;
+    notifyListeners();
+    await _transport.send(const {'type': 'import_warp_conf'});
+  }
+
   Future<void> deleteWarp() async {
     warpBusy = true;
+    warpNotice = null;
     notifyListeners();
     await _transport.send(const {'type': 'warp_delete'});
+  }
+
+  Future<bool> registerDevModeTap() async {
+    if (_devTapTracker.registerTap()) {
+      final toggled = clientConfig.copyWith(debugMode: !clientConfig.debugMode);
+      await saveSettings(toggled);
+      return true;
+    }
+    return false;
+  }
+
+  Future<void> saveSettings(
+    ClientConfigModel config, {
+    bool? newStartupEnabled,
+  }) async {
+    settingsSaving = true;
+    settingsNotice = null;
+    settingsNoticeIsError = false;
+    clientConfig = config;
+    themeMode = config.uiTheme;
+    animationsEnabled = config.animationsEnabled;
+    notifyListeners();
+    await _transport.send({
+      'type': 'save_settings',
+      'private_key': config.privateKey,
+      'address': config.address,
+      'dns': config.dns,
+      'port': config.port,
+      'animations_enabled': config.animationsEnabled,
+      'auto_check_update': config.autoCheckUpdate,
+      'debug_mode': config.debugMode,
+      'custom_update_url': config.customUpdateUrl,
+      'allow_lan_access': config.allowLanAccess,
+      'excluded_ips': config.excludedIps,
+      'ui_theme': config.uiTheme.wireName,
+      'startup_enabled': ?newStartupEnabled,
+    });
+  }
+
+  Future<void> fetchWgKey() async {
+    fetchingWgKey = true;
+    settingsNotice = null;
+    notifyListeners();
+    await _transport.send(const {'type': 'fetch_wg_key'});
+  }
+
+  Future<void> importWgConf() async {
+    importingWgConf = true;
+    settingsNotice = null;
+    notifyListeners();
+    await _transport.send(const {'type': 'import_wg_conf'});
+  }
+
+  Future<void> exportWgConf(ServerNode server) async {
+    exportingConf = true;
+    exportNotice = null;
+    notifyListeners();
+    await _transport.send({
+      'type': 'export_wg_conf',
+      'server': server.toJson(),
+    });
+  }
+
+  Future<void> repairService() async {
+    if (repairPhase == ServiceRepairPhase.launching) return;
+    repairPhase = ServiceRepairPhase.launching;
+    repairError = null;
+    repairDetail = null;
+    notifyListeners();
+    await _transport.send(const {'type': 'repair_service'});
+  }
+
+  Future<void> checkForUpdates({bool manual = true, String? customUrl}) async {
+    if (updateChecking) return;
+    updateChecking = true;
+    if (manual) {
+      updateCheckMessage = 'Đang kiểm tra bản cập nhật...';
+    }
+    notifyListeners();
+    await _transport.send({
+      'type': 'check_update',
+      'manual': manual,
+      if (customUrl != null && customUrl.trim().isNotEmpty) 'custom_url': customUrl.trim(),
+    });
+  }
+
+  Future<void> downloadUpdate(UpdateInfoModel info) async {
+    updateDownloading = true;
+    updateDownloadedBytes = 0;
+    updateTotalBytes = info.fileSizeBytes;
+    updateProgress = 0.0;
+    updateError = null;
+    notifyListeners();
+    await _transport.send({
+      'type': 'download_update',
+      'info': info.toJson(),
+    });
+  }
+
+  Future<void> cancelUpdateDownload() async {
+    updateDownloading = false;
+    updateDialogOpen = false;
+    notifyListeners();
+    await _transport.send(const {'type': 'cancel_update_download'});
+  }
+
+  void dismissUpdateDialog() {
+    updateDialogOpen = false;
+    notifyListeners();
+  }
+
+  void clearErrorDetail() {
+    errorDetail = null;
+    notifyListeners();
+  }
+
+  void openGameModeReset() {
+    gameStep = 0;
+    gameSearchQuery = '';
+    if (gameCatalog.isNotEmpty &&
+        !gameCatalog.any((g) => g.id == selectedGameId)) {
+      selectedGameId = gameCatalog.first.id;
+    }
+    notifyListeners();
+  }
+
+  void selectGameProfile(String gameId) {
+    selectedGameId = gameId;
+    final profile = gameCatalog.where((g) => g.id == gameId).firstOrNull;
+    if (profile != null && profile.servers.isNotEmpty) {
+      selectedGameServerId = profile.servers.first.id;
+    }
+    gameRegionFilter = GameRegionGroup.asia;
+    gameStep = 1;
+    notifyListeners();
+  }
+
+  void setGameRegionFilter(GameRegionGroup? region) {
+    gameRegionFilter = region;
+    notifyListeners();
+  }
+
+  void selectGameServerAndStart(String serverId) {
+    selectedGameServerId = serverId;
+    gameStep = 2;
+    notifyListeners();
+    if (!tunnelState.isRunning && !tunnelState.isConnecting) {
+      startGameBenchmark();
+    }
+  }
+
+  void gameModeGoBack() {
+    if (gameStep == 2) {
+      if (gameScanning) {
+        cancelGameBenchmark();
+      }
+      gameStep = 1;
+      notifyListeners();
+    } else if (gameStep == 1) {
+      gameStep = 0;
+      notifyListeners();
+    }
+  }
+
+  Future<void> startGameBenchmark() async {
+    final usable = servers
+        .where(
+          (s) => s.entryIp.trim().isNotEmpty && s.x25519PublicKey.trim().isNotEmpty,
+        )
+        .toList();
+    if (usable.isEmpty) {
+      gameError = 'Không tìm thấy node WireGuard khả dụng trong danh sách máy chủ.';
+      notifyListeners();
+      return;
+    }
+    gameGeneration += 1;
+    final gen = gameGeneration;
+    pendingGameScanAfterDisconnect = false;
+    gameScanning = true;
+    gameDirectResult = null;
+    gameNodeResults = const [];
+    gameRecommendation = null;
+    gameError = null;
+    gameProgressDone = 0;
+    gameProgressTotal = usable.length.clamp(1, 10);
+    gameStatusText = 'Đang chuẩn bị đo ping Game Mode...';
+    notifyListeners();
+    await _transport.send({
+      'type': 'start_game_benchmark',
+      'generation': gen,
+      'game_id': selectedGameId,
+      'server_id': selectedGameServerId,
+      'candidates': usable.map((s) => s.toJson()).toList(),
+      'user_location': [userLocation.lat, userLocation.lon],
+    });
+  }
+
+  Future<void> disconnectAndStartGameBenchmark() async {
+    if (tunnelState.isConnecting || tunnelState.isDisconnecting) return;
+    if (!tunnelState.isRunning) {
+      await startGameBenchmark();
+      return;
+    }
+    pendingGameScanAfterDisconnect = true;
+    await disconnect();
+  }
+
+  Future<void> cancelGameBenchmark() async {
+    pendingGameScanAfterDisconnect = false;
+    if (!gameScanning) return;
+    final cancelledGen = gameGeneration;
+    gameGeneration += 1;
+    gameScanning = false;
+    gameStatusText = 'Đã dừng đo ping.';
+    notifyListeners();
+    await _transport.send({
+      'type': 'cancel_game_benchmark',
+      'generation': cancelledGen,
+    });
+  }
+
+  Future<void> openUrl(String url) async {
+    await _transport.send({'type': 'open_url', 'url': url});
+  }
+
+  Future<void> openLogFolder() async {
+    await _transport.send(const {'type': 'open_log_folder'});
+  }
+
+  Future<void> openRealtimeLogCli() async {
+    await _transport.send(const {'type': 'open_realtime_log_cli'});
+  }
+
+  Future<void> startTray() async {
+    await _transport.send(const {'type': 'start_tray'});
+  }
+
+  Future<void> shutdownOnExit() async {
+    await _transport.send(const {'type': 'shutdown_on_exit'});
   }
 
   Future<void> disposeController() async {
     _pollTimer?.cancel();
     _sessionTimer?.cancel();
+    _autoUpdateTimer?.cancel();
+    if (!_trayActionCtrl.isClosed) {
+      await _trayActionCtrl.close();
+    }
     await _sub?.cancel();
     await _transport.dispose();
   }

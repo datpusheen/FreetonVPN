@@ -2,35 +2,61 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use freeton_core::api::{ApiError, LoginOutcome, ProtonClient, ServerNode};
+use freeton_core::api::{
+    ApiError, HumanVerificationChallenge, HumanVerificationToken, LoginOutcome, ProtonClient,
+    ServerNode, WG_KEY_REFRESH_WINDOW_SECS,
+};
+use freeton_core::game_mode::{
+    compute_recommendation, find_game_server, run_game_benchmark, sort_node_results,
+    DirectProbeResult, GameBenchmarkProgress, NodeGameProbeResult, GAME_MAX_CANDIDATES,
+};
 use freeton_core::ping::{ping_servers, DEFAULT_PING_TIMEOUT_MS, DEFAULT_PING_WORKERS};
 use freeton_core::storage::{
     read_windows_accent_color, read_windows_geo_country_code, session_username_key,
-    CredentialStore, ServerCacheManager, StoredAuthSession, WindowsCredentialStore,
+    CredentialStore, ServerCacheManager, StartupManager, StoredAuthSession, WindowsCredentialStore,
     KEYRING_ACCOUNT_SRP, KEYRING_SERVICE_SRP,
 };
+use freeton_core::updater::{
+    download_and_verify_update, fetch_custom_update_info, fetch_update_info, is_newer_version,
+    validate_manifest_url, UpdateAction, UpdateInfo,
+};
 use freeton_core::warp::{
-    delete_warp_profile, is_warp_server, load_warp_profile, probe_warp_pop_and_ping,
-    register_warp_profile, resolve_warp_endpoint, save_warp_profile, WarpProfile,
+    delete_warp_profile, is_warp_server, load_warp_profile, parse_warp_conf,
+    probe_warp_pop_and_ping, register_warp_profile, resolve_warp_endpoint, save_warp_profile,
+    WarpProfile,
 };
 use freeton_core::wg::{
-    validate_and_build_conf, validate_and_build_warp_conf, ActiveTunnelInfo, ServiceRequest,
-    ServiceResponse, TunnelHealthState,
+    validate_address_list, validate_and_build_conf, validate_and_build_warp_conf,
+    validate_dns_list, validate_excluded_ips_list, validate_port_str, validate_wg_key,
+    ActiveTunnelInfo, ServiceRequest, ServiceResponse, TunnelHealthState,
 };
+use freeton_core::APP_VERSION;
+use tokio::sync::{mpsc, watch};
 use tracing::{debug, warn};
 
+use crate::captcha::solve_challenge_blocking;
 use crate::pipe::{
     NamedPipeTransport, PipeError, PipeTransport, PIPE_CONNECT_TIMEOUT, PIPE_CONTROL_TIMEOUT,
     PIPE_STATUS_TIMEOUT,
 };
 use crate::protocol::{
-    BridgeCommand, BridgeEvent, NoticeLevelPayload, ServiceHealthPayload, TunnelStatePayload,
-    TunnelStatusKind, UserLocationPayload, WarpSummary,
+    game_catalog_payload, BridgeCommand, BridgeEvent, ClientConfigPayload, DirectProbePayload,
+    GameRecommendationPayload, NodeGameProbePayload, NoticeLevelPayload, ServiceHealthPayload,
+    TunnelStatePayload, TunnelStatusKind, UserLocationPayload, WarpSummary,
 };
+use crate::shell::{
+    launch_elevated, open_https_url, open_log_folder, open_realtime_log_cli, parse_wireguard_conf,
+    pick_open_conf_file, pick_save_conf_file, resolve_flutter_exe_path, resolve_service_exe_path,
+};
+use crate::tray::{TrayRuntime, TrayVisualState};
+
+const CAPTCHA_TIMEOUT: Duration = Duration::from_secs(300);
 
 pub type WarpProbeFn = Arc<dyn Fn(&mut WarpProfile) + Send + Sync>;
+pub type CaptchaSolverFn =
+    Arc<dyn Fn(HumanVerificationChallenge) -> Result<String, String> + Send + Sync>;
 
 pub struct BridgeState {
     pub store: Arc<dyn CredentialStore>,
@@ -40,7 +66,12 @@ pub struct BridgeState {
     pending_2fa: StdMutex<HashMap<String, (String, StoredAuthSession)>>,
     next_pending_id: AtomicU64,
     warp_probe_override: Option<WarpProbeFn>,
+    captcha_solver_override: Option<CaptchaSolverFn>,
     cached_public_ip: StdMutex<Option<(i64, String)>>,
+    game_cancel: StdMutex<Option<(u64, watch::Sender<bool>)>>,
+    update_cancel: StdMutex<Option<watch::Sender<bool>>>,
+    tray: StdMutex<Option<TrayRuntime>>,
+    event_tx: StdMutex<Option<mpsc::UnboundedSender<BridgeEvent>>>,
 }
 
 impl BridgeState {
@@ -57,7 +88,12 @@ impl BridgeState {
             pending_2fa: StdMutex::new(HashMap::new()),
             next_pending_id: AtomicU64::new(1),
             warp_probe_override: None,
+            captcha_solver_override: None,
             cached_public_ip: StdMutex::new(None),
+            game_cancel: StdMutex::new(None),
+            update_cancel: StdMutex::new(None),
+            tray: StdMutex::new(None),
+            event_tx: StdMutex::new(None),
         }
     }
 
@@ -78,7 +114,43 @@ impl BridgeState {
             pending_2fa: StdMutex::new(HashMap::new()),
             next_pending_id: AtomicU64::new(1),
             warp_probe_override,
+            captcha_solver_override: Some(Arc::new(|_| {
+                Err("Người dùng đã đóng cửa sổ xác minh CAPTCHA.".to_owned())
+            })),
             cached_public_ip: StdMutex::new(None),
+            game_cancel: StdMutex::new(None),
+            update_cancel: StdMutex::new(None),
+            tray: StdMutex::new(None),
+            event_tx: StdMutex::new(None),
+        }
+    }
+
+    pub fn set_event_tx(&self, tx: mpsc::UnboundedSender<BridgeEvent>) {
+        *self.event_tx.lock().expect("event_tx mutex") = Some(tx);
+    }
+
+    pub fn clear_event_tx(&self) {
+        *self.event_tx.lock().expect("event_tx mutex") = None;
+    }
+
+    pub fn shutdown_tray(&self) {
+        if let Some(mut runtime) = self.tray.lock().expect("tray mutex").take() {
+            runtime.shutdown();
+        }
+    }
+
+    pub fn sync_tray_for_tunnel(&self, status: TunnelStatusKind) {
+        let visual = match status {
+            TunnelStatusKind::Disconnected => TrayVisualState::Idle,
+            TunnelStatusKind::Connecting | TunnelStatusKind::Verifying => {
+                TrayVisualState::Connecting
+            }
+            TunnelStatusKind::Connected | TunnelStatusKind::Unverified => {
+                TrayVisualState::Connected
+            }
+        };
+        if let Some(ref runtime) = *self.tray.lock().expect("tray mutex") {
+            runtime.set_status(visual);
         }
     }
 
@@ -207,6 +279,7 @@ pub async fn handle_command(
                 healthy: health.healthy,
                 error: health.error,
             });
+            state.sync_tray_for_tunnel(tunnel.status);
             emit(BridgeEvent::TunnelState(tunnel));
         }
         BridgeCommand::UpdateUiPrefs {
@@ -243,6 +316,116 @@ pub async fn handle_command(
         }
         BridgeCommand::WarpRegister => handle_warp_register(state, emit).await,
         BridgeCommand::WarpDelete => handle_warp_delete(state, emit).await,
+        BridgeCommand::ImportWarpConf => handle_import_warp_conf(state, emit).await,
+        BridgeCommand::SaveSettings {
+            private_key,
+            address,
+            dns,
+            port,
+            animations_enabled,
+            auto_check_update,
+            debug_mode,
+            custom_update_url,
+            allow_lan_access,
+            excluded_ips,
+            ui_theme,
+            startup_enabled,
+        } => {
+            handle_save_settings(
+                state,
+                SaveSettingsParams {
+                    private_key,
+                    address,
+                    dns,
+                    port,
+                    animations_enabled,
+                    auto_check_update,
+                    debug_mode,
+                    custom_update_url,
+                    allow_lan_access,
+                    excluded_ips,
+                    ui_theme,
+                    startup_enabled,
+                },
+                emit,
+            )
+            .await
+        }
+        BridgeCommand::FetchWgKey => handle_fetch_wg_key(state, emit).await,
+        BridgeCommand::ImportWgConf => handle_import_wg_conf(emit).await,
+        BridgeCommand::ExportWgConf { server } => handle_export_wg_conf(state, server, emit).await,
+        BridgeCommand::RepairService => handle_repair_service(state, emit).await,
+        BridgeCommand::CheckUpdate { manual, custom_url } => {
+            handle_check_update(state, manual, custom_url, emit).await
+        }
+        BridgeCommand::DownloadUpdate { info } => handle_download_update(state, info, emit).await,
+        BridgeCommand::CancelUpdateDownload => {
+            if let Some(tx) = state.update_cancel.lock().expect("update_cancel mutex").take() {
+                let _ = tx.send(true);
+            }
+        }
+        BridgeCommand::StartGameBenchmark {
+            generation,
+            game_id,
+            server_id,
+            candidates,
+            user_location,
+        } => {
+            handle_start_game_benchmark(
+                state,
+                generation,
+                &game_id,
+                &server_id,
+                candidates,
+                user_location,
+                emit,
+            )
+            .await
+        }
+        BridgeCommand::CancelGameBenchmark { generation } => {
+            let mut guard = state.game_cancel.lock().expect("game_cancel mutex");
+            if let Some((cur_gen, ref tx)) = *guard {
+                if cur_gen == generation {
+                    let _ = tx.send(true);
+                    *guard = None;
+                }
+            }
+        }
+        BridgeCommand::OpenUrl { url } => {
+            if let Err(err) = tokio::task::spawn_blocking(move || open_https_url(&url))
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()))
+            {
+                emit(BridgeEvent::Error {
+                    command: Some("open_url".to_owned()),
+                    message: err,
+                });
+            }
+        }
+        BridgeCommand::OpenLogFolder => {
+            if let Err(err) = tokio::task::spawn_blocking(open_log_folder)
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()))
+            {
+                emit(BridgeEvent::Error {
+                    command: Some("open_log_folder".to_owned()),
+                    message: err,
+                });
+            }
+        }
+        BridgeCommand::OpenRealtimeLogCli => {
+            if let Err(err) = tokio::task::spawn_blocking(open_realtime_log_cli)
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()))
+            {
+                emit(BridgeEvent::Error {
+                    command: Some("open_realtime_log_cli".to_owned()),
+                    message: err,
+                });
+            }
+        }
+        BridgeCommand::StartTray => handle_start_tray(state, emit).await,
+        BridgeCommand::ShutdownOnExit => handle_shutdown_on_exit(state, emit).await,
     }
 }
 
@@ -298,9 +481,11 @@ async fn handle_init(state: &BridgeState, emit: &mut (dyn FnMut(BridgeEvent) + S
         }
     }
 
+    let startup_enabled = StartupManager::is_enabled();
     emit(BridgeEvent::InitState {
         is_logged_in,
         account,
+        app_version: APP_VERSION.to_owned(),
         ui_theme: cfg.ui_theme,
         animations_enabled: cfg.animations_enabled,
         windows_accent_rgb: accent,
@@ -309,11 +494,16 @@ async fn handle_init(state: &BridgeState, emit: &mut (dyn FnMut(BridgeEvent) + S
         warp: warp.as_ref().map(WarpSummary::from),
         service_health,
         tunnel_state: tunnel_state.clone(),
+        client_config: ClientConfigPayload::from(&cfg),
+        startup_enabled,
+        game_catalog: game_catalog_payload(),
     });
+    state.sync_tray_for_tunnel(tunnel_state.status);
 
     if needs_ip_lookup && tunnel_state.live_public_ip.is_none() {
         resolve_cached_public_ip(state, &mut tunnel_state).await;
         if tunnel_state.live_public_ip.is_some() {
+            state.sync_tray_for_tunnel(tunnel_state.status);
             emit(BridgeEvent::TunnelState(tunnel_state));
         }
     }
@@ -386,13 +576,79 @@ async fn handle_srp_login(
         text: "Đang xác thực SRP với Proton...".to_owned(),
         level: NoticeLevelPayload::Info,
     });
-    match state.proton.login_srp(&trimmed_user, &password, None).await {
-        Ok(LoginOutcome::Authenticated(_)) => {
+    let first_outcome = match state.proton.login_srp(&trimmed_user, &password, None).await {
+        Ok(outcome) => outcome,
+        Err(err) => {
+            emit(BridgeEvent::LoginError {
+                title: "Đăng nhập thất bại".to_owned(),
+                message: err.to_string(),
+                detail: format!("{err:?}"),
+            });
+            return;
+        }
+    };
+
+    let outcome = match first_outcome {
+        LoginOutcome::NeedsHumanVerification { url, methods } => {
+            emit(BridgeEvent::LoginStatus {
+                text: "● Đang mở cửa sổ xác minh bảo mật (CAPTCHA)...".to_owned(),
+                level: NoticeLevelPayload::Warning,
+            });
+            let challenge = HumanVerificationChallenge {
+                url,
+                methods: methods.clone(),
+            };
+            let solver = state.captcha_solver_override.clone();
+            let token_res = if let Some(stub) = solver {
+                stub(challenge)
+            } else {
+                tokio::task::spawn_blocking(move || {
+                    solve_challenge_blocking(&challenge, CAPTCHA_TIMEOUT)
+                })
+                .await
+                .map_err(|e| format!("CAPTCHA task panicked: {e}"))
+                .and_then(|r| r.map_err(|e| e.to_string()))
+            };
+
+            let token = match token_res {
+                Ok(tok) => tok,
+                Err(msg) => {
+                    emit(BridgeEvent::LoginCaptchaRequired { message: msg });
+                    return;
+                }
+            };
+
+            emit(BridgeEvent::LoginStatus {
+                text: "● Đang hoàn tất đăng nhập sau xác minh CAPTCHA...".to_owned(),
+                level: NoticeLevelPayload::Info,
+            });
+            let hv_token = HumanVerificationToken::new(token, &methods);
+            match state
+                .proton
+                .login_srp(&trimmed_user, &password, Some(hv_token))
+                .await
+            {
+                Ok(retried) => retried,
+                Err(err) => {
+                    emit(BridgeEvent::LoginError {
+                        title: "Đăng nhập thất bại".to_owned(),
+                        message: err.to_string(),
+                        detail: format!("{err:?}"),
+                    });
+                    return;
+                }
+            }
+        }
+        other => other,
+    };
+
+    match outcome {
+        LoginOutcome::Authenticated(_) => {
             emit(BridgeEvent::LoginSuccess {
                 account: trimmed_user,
             });
         }
-        Ok(LoginOutcome::NeedsTwoFactor(pending_session)) => {
+        LoginOutcome::NeedsTwoFactor(pending_session) => {
             if !two_factor.trim().is_empty() {
                 match state.proton.submit_2fa(&pending_session, &two_factor).await {
                     Ok(completed) => {
@@ -434,16 +690,9 @@ async fn handle_srp_login(
                 pending_session_id: id,
             });
         }
-        Ok(LoginOutcome::NeedsHumanVerification { .. }) => {
+        LoginOutcome::NeedsHumanVerification { .. } => {
             emit(BridgeEvent::LoginCaptchaRequired {
-                message: "Proton yêu cầu xác minh CAPTCHA. Bản thử nghiệm Flutter chưa tích hợp WebView2 CAPTCHA — bạn hãy mở bản Freeton VPN cũ (egui) đăng nhập 1 lần, bản Flutter sẽ tự dùng chung phiên đã lưu.".to_owned(),
-            });
-        }
-        Err(err) => {
-            emit(BridgeEvent::LoginError {
-                title: "Đăng nhập thất bại".to_owned(),
-                message: err.to_string(),
-                detail: format!("{err:?}"),
+                message: "Xác minh CAPTCHA không thành công hoặc Proton yêu cầu thử lại.".to_owned(),
             });
         }
     }
@@ -499,6 +748,7 @@ async fn handle_logout(state: &BridgeState, emit: &mut (dyn FnMut(BridgeEvent) +
                         return;
                     }
                     *state.cached_public_ip.lock().expect("cached_public_ip mutex") = None;
+                    state.sync_tray_for_tunnel(TunnelStatusKind::Disconnected);
                     emit(BridgeEvent::TunnelState(
                         TunnelStatePayload::from_health_state(&TunnelHealthState::Disconnected, None),
                     ));
@@ -656,6 +906,7 @@ async fn handle_connect(
     server: ServerNode,
     emit: &mut (dyn FnMut(BridgeEvent) + Send),
 ) {
+    state.sync_tray_for_tunnel(TunnelStatusKind::Connecting);
     emit(BridgeEvent::TunnelState(
         TunnelStatePayload::from_health_state(&TunnelHealthState::Connecting, None),
     ));
@@ -666,6 +917,7 @@ async fn handle_connect(
                 command: Some("connect".to_owned()),
                 message: "Chưa có hồ sơ Cloudflare WARP.".to_owned(),
             });
+            state.sync_tray_for_tunnel(TunnelStatusKind::Disconnected);
             emit(BridgeEvent::TunnelState(
                 TunnelStatePayload::from_health_state(&TunnelHealthState::Disconnected, None),
             ));
@@ -679,6 +931,7 @@ async fn handle_connect(
                     command: Some("connect".to_owned()),
                     message: err.to_string(),
                 });
+                state.sync_tray_for_tunnel(TunnelStatusKind::Disconnected);
                 emit(BridgeEvent::TunnelState(
                     TunnelStatePayload::from_health_state(&TunnelHealthState::Disconnected, None),
                 ));
@@ -693,6 +946,7 @@ async fn handle_connect(
                     command: Some("connect".to_owned()),
                     message: format!("Không thể cấp khóa WireGuard: {err}"),
                 });
+                state.sync_tray_for_tunnel(TunnelStatusKind::Disconnected);
                 emit(BridgeEvent::TunnelState(
                     TunnelStatePayload::from_health_state(&TunnelHealthState::Disconnected, None),
                 ));
@@ -706,6 +960,7 @@ async fn handle_connect(
                     command: Some("connect".to_owned()),
                     message: err.to_string(),
                 });
+                state.sync_tray_for_tunnel(TunnelStatusKind::Disconnected);
                 emit(BridgeEvent::TunnelState(
                     TunnelStatePayload::from_health_state(&TunnelHealthState::Disconnected, None),
                 ));
@@ -741,6 +996,7 @@ async fn handle_connect(
                 healthy: health.healthy,
                 error: health.error,
             });
+            state.sync_tray_for_tunnel(tunnel.status);
             emit(BridgeEvent::TunnelState(tunnel.clone()));
             if tunnel.status == TunnelStatusKind::Connected {
                 resolve_cached_public_ip(state, &mut tunnel).await;
@@ -751,6 +1007,7 @@ async fn handle_connect(
         }
         Ok(ServiceResponse::Status(health_state)) => {
             let mut tunnel = TunnelStatePayload::from_health_state(&health_state, None);
+            state.sync_tray_for_tunnel(tunnel.status);
             emit(BridgeEvent::TunnelState(tunnel.clone()));
             if tunnel.status == TunnelStatusKind::Connected {
                 resolve_cached_public_ip(state, &mut tunnel).await;
@@ -764,6 +1021,7 @@ async fn handle_connect(
                 command: Some("connect".to_owned()),
                 message,
             });
+            state.sync_tray_for_tunnel(TunnelStatusKind::Disconnected);
             emit(BridgeEvent::TunnelState(
                 TunnelStatePayload::from_health_state(&TunnelHealthState::Disconnected, None),
             ));
@@ -777,6 +1035,7 @@ async fn handle_connect(
                 command: Some("connect".to_owned()),
                 message: format!("Dịch vụ FreetonVPNService chưa sẵn sàng: {err}"),
             });
+            state.sync_tray_for_tunnel(TunnelStatusKind::Disconnected);
             emit(BridgeEvent::TunnelState(
                 TunnelStatePayload::from_health_state(&TunnelHealthState::Disconnected, None),
             ));
@@ -787,6 +1046,7 @@ async fn handle_connect(
                 message: err.to_string(),
             });
             let _ = Instant::now();
+            state.sync_tray_for_tunnel(TunnelStatusKind::Disconnected);
             emit(BridgeEvent::TunnelState(
                 TunnelStatePayload::from_health_state(&TunnelHealthState::Disconnected, None),
             ));
@@ -806,6 +1066,7 @@ async fn handle_disconnect(state: &BridgeState, emit: &mut (dyn FnMut(BridgeEven
                 healthy: health.healthy,
                 error: health.error,
             });
+            state.sync_tray_for_tunnel(tunnel.status);
             emit(BridgeEvent::TunnelState(tunnel));
         }
         Err(PipeError::Unavailable(err)) => {
@@ -813,6 +1074,7 @@ async fn handle_disconnect(state: &BridgeState, emit: &mut (dyn FnMut(BridgeEven
                 healthy: false,
                 error: Some(err.clone()),
             });
+            state.sync_tray_for_tunnel(TunnelStatusKind::Disconnected);
             emit(BridgeEvent::TunnelState(
                 TunnelStatePayload::from_health_state(&TunnelHealthState::Disconnected, None),
             ));
@@ -836,14 +1098,17 @@ async fn handle_warp_register(state: &BridgeState, emit: &mut (dyn FnMut(BridgeE
                     warp: existing.as_ref().map(WarpSummary::from),
                     server_node: existing.as_ref().map(WarpProfile::to_server_node),
                     error: Some(format!("Không thể lưu WARP: {err}")),
+                    notice: None,
                 });
                 return;
             }
             let node = profile.to_server_node();
+            let brand = profile.display_brand().to_owned();
             emit(BridgeEvent::WarpUpdated {
                 warp: Some(WarpSummary::from(&profile)),
                 server_node: Some(node),
                 error: None,
+                notice: Some(format!("Đã kích hoạt {brand} thành công!")),
             });
         }
         Err(err) => {
@@ -851,6 +1116,7 @@ async fn handle_warp_register(state: &BridgeState, emit: &mut (dyn FnMut(BridgeE
                 warp: existing.as_ref().map(WarpSummary::from),
                 server_node: existing.as_ref().map(WarpProfile::to_server_node),
                 error: Some(err),
+                notice: None,
             });
         }
     }
@@ -872,6 +1138,7 @@ async fn handle_warp_delete(state: &BridgeState, emit: &mut (dyn FnMut(BridgeEve
                 warp: warp.as_ref().map(WarpSummary::from),
                 server_node: warp.as_ref().map(WarpProfile::to_server_node),
                 error: Some("Vui lòng ngắt kết nối Cloudflare WARP trước khi xóa hồ sơ.".to_owned()),
+                notice: None,
             });
             return;
         }
@@ -882,6 +1149,7 @@ async fn handle_warp_delete(state: &BridgeState, emit: &mut (dyn FnMut(BridgeEve
             warp: warp.as_ref().map(WarpSummary::from),
             server_node: warp.as_ref().map(WarpProfile::to_server_node),
             error: Some(format!("Không thể xóa WARP: {err}")),
+            notice: None,
         });
         return;
     }
@@ -889,7 +1157,923 @@ async fn handle_warp_delete(state: &BridgeState, emit: &mut (dyn FnMut(BridgeEve
         warp: None,
         server_node: None,
         error: None,
+        notice: Some("Đã xóa hồ sơ Cloudflare WARP.".to_owned()),
     });
+}
+
+async fn handle_import_warp_conf(state: &BridgeState, emit: &mut (dyn FnMut(BridgeEvent) + Send)) {
+    let existing = load_warp_profile(state.store.as_ref()).ok().flatten();
+    let picked = tokio::task::spawn_blocking(|| {
+        pick_open_conf_file("Chọn file Cloudflare WARP / wgcf (.conf)")
+    })
+    .await;
+
+    let Some(path) = picked.ok().flatten() else {
+        emit(BridgeEvent::WarpUpdated {
+            warp: existing.as_ref().map(WarpSummary::from),
+            server_node: existing.as_ref().map(WarpProfile::to_server_node),
+            error: None,
+            notice: None,
+        });
+        return;
+    };
+
+    let filename = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("wgcf-profile.conf")
+        .to_owned();
+
+    let content = match tokio::task::spawn_blocking(move || std::fs::read_to_string(&path)).await {
+        Ok(Ok(c)) => c,
+        Ok(Err(err)) => {
+            emit(BridgeEvent::WarpUpdated {
+                warp: existing.as_ref().map(WarpSummary::from),
+                server_node: existing.as_ref().map(WarpProfile::to_server_node),
+                error: Some(format!("Không đọc được file {filename}: {err}")),
+                notice: None,
+            });
+            return;
+        }
+        Err(err) => {
+            emit(BridgeEvent::WarpUpdated {
+                warp: existing.as_ref().map(WarpSummary::from),
+                server_node: existing.as_ref().map(WarpProfile::to_server_node),
+                error: Some(err.to_string()),
+                notice: None,
+            });
+            return;
+        }
+    };
+
+    match parse_warp_conf(&content) {
+        Ok(mut profile) => {
+            state.probe_warp(&mut profile).await;
+            if let Err(err) = save_warp_profile(state.store.as_ref(), &profile) {
+                emit(BridgeEvent::WarpUpdated {
+                    warp: existing.as_ref().map(WarpSummary::from),
+                    server_node: existing.as_ref().map(WarpProfile::to_server_node),
+                    error: Some(format!("Không lưu được cấu hình WARP: {err}")),
+                    notice: None,
+                });
+                return;
+            }
+            let brand = profile.display_brand().to_owned();
+            let colo_desc = profile
+                .colo
+                .as_deref()
+                .map(|c| format!(" • PoP {c}"))
+                .unwrap_or_default();
+            let node = profile.to_server_node();
+            emit(BridgeEvent::WarpUpdated {
+                warp: Some(WarpSummary::from(&profile)),
+                server_node: Some(node),
+                error: None,
+                notice: Some(format!("Đã nạp {brand} từ {filename}{colo_desc}!")),
+            });
+        }
+        Err(err) => {
+            emit(BridgeEvent::WarpUpdated {
+                warp: existing.as_ref().map(WarpSummary::from),
+                server_node: existing.as_ref().map(WarpProfile::to_server_node),
+                error: Some(err),
+                notice: None,
+            });
+        }
+    }
+}
+
+struct SaveSettingsParams {
+    private_key: String,
+    address: String,
+    dns: String,
+    port: String,
+    animations_enabled: bool,
+    auto_check_update: bool,
+    debug_mode: bool,
+    custom_update_url: String,
+    allow_lan_access: bool,
+    excluded_ips: String,
+    ui_theme: freeton_core::storage::UiThemeMode,
+    startup_enabled: Option<bool>,
+}
+
+async fn handle_save_settings(
+    state: &BridgeState,
+    params: SaveSettingsParams,
+    emit: &mut (dyn FnMut(BridgeEvent) + Send),
+) {
+    let mut cfg = match state.store.load_client_config() {
+        Ok(c) => c,
+        Err(err) => {
+            emit(BridgeEvent::Error {
+                command: Some("save_settings".to_owned()),
+                message: format!("Không thể đọc cấu hình hiện tại: {err}"),
+            });
+            return;
+        }
+    };
+
+    let priv_trimmed = params.private_key.trim();
+    if !priv_trimmed.is_empty() {
+        if let Err(err) = validate_wg_key("PrivateKey", priv_trimmed) {
+            emit(BridgeEvent::Error {
+                command: Some("save_settings".to_owned()),
+                message: err.to_string(),
+            });
+            return;
+        }
+    }
+
+    let addr = match validate_address_list(&params.address) {
+        Ok(v) => v,
+        Err(err) => {
+            emit(BridgeEvent::Error {
+                command: Some("save_settings".to_owned()),
+                message: err.to_string(),
+            });
+            return;
+        }
+    };
+    let dns = match validate_dns_list(&params.dns) {
+        Ok(v) => v,
+        Err(err) => {
+            emit(BridgeEvent::Error {
+                command: Some("save_settings".to_owned()),
+                message: err.to_string(),
+            });
+            return;
+        }
+    };
+    let port = match validate_port_str(&params.port) {
+        Ok(p) => p.to_string(),
+        Err(err) => {
+            emit(BridgeEvent::Error {
+                command: Some("save_settings".to_owned()),
+                message: err.to_string(),
+            });
+            return;
+        }
+    };
+    let excluded = match validate_excluded_ips_list(&params.excluded_ips) {
+        Ok(v) => v,
+        Err(err) => {
+            emit(BridgeEvent::Error {
+                command: Some("save_settings".to_owned()),
+                message: err.to_string(),
+            });
+            return;
+        }
+    };
+    let custom_url_trimmed = params.custom_update_url.trim();
+    let custom_update_url = if custom_url_trimmed.is_empty() {
+        String::new()
+    } else {
+        match validate_manifest_url(custom_url_trimmed) {
+            Ok(v) => v,
+            Err(err) => {
+                emit(BridgeEvent::Error {
+                    command: Some("save_settings".to_owned()),
+                    message: err.to_string(),
+                });
+                return;
+            }
+        }
+    };
+
+    if priv_trimmed != cfg.private_key.trim() {
+        cfg.private_key = priv_trimmed.to_owned();
+        cfg.public_key.clear();
+        cfg.expiration = 0;
+    }
+    cfg.address = addr;
+    cfg.dns = dns;
+    cfg.port = port;
+    cfg.animations_enabled = params.animations_enabled;
+    cfg.auto_check_update = params.auto_check_update;
+    cfg.debug_mode = params.debug_mode;
+    cfg.custom_update_url = custom_update_url;
+    cfg.allow_lan_access = params.allow_lan_access;
+    cfg.excluded_ips = excluded;
+    cfg.ui_theme = params.ui_theme;
+
+    if let Err(err) = state.store.save_client_config(&cfg) {
+        emit(BridgeEvent::Error {
+            command: Some("save_settings".to_owned()),
+            message: format!("Không thể lưu cấu hình: {err}"),
+        });
+        return;
+    }
+
+    let mut warning = None;
+    let mut final_startup = StartupManager::is_enabled();
+    if let Some(want_startup) = params.startup_enabled {
+        let exe_path = resolve_flutter_exe_path();
+        if let Err(err) = StartupManager::set_enabled(&exe_path, want_startup) {
+            warning = Some(format!("Đã lưu cấu hình, nhưng không chỉnh được Startup: {err}"));
+        } else {
+            final_startup = want_startup;
+        }
+    }
+
+    emit(BridgeEvent::SettingsSaved {
+        client_config: ClientConfigPayload::from(&cfg),
+        startup_enabled: final_startup,
+        warning,
+    });
+}
+
+async fn handle_fetch_wg_key(state: &BridgeState, emit: &mut (dyn FnMut(BridgeEvent) + Send)) {
+    match state.proton.ensure_wg_key(true).await {
+        Ok(cfg) => {
+            emit(BridgeEvent::WgKeyFetched {
+                private_key: cfg.private_key,
+                public_key: cfg.public_key,
+                expiration: cfg.expiration,
+                address: cfg.address,
+                error: None,
+            });
+        }
+        Err(err) => {
+            emit(BridgeEvent::WgKeyFetched {
+                private_key: String::new(),
+                public_key: String::new(),
+                expiration: 0,
+                address: String::new(),
+                error: Some(err.to_string()),
+            });
+        }
+    }
+}
+
+async fn handle_import_wg_conf(emit: &mut (dyn FnMut(BridgeEvent) + Send)) {
+    let picked = tokio::task::spawn_blocking(|| {
+        pick_open_conf_file("Chọn file cấu hình WireGuard (.conf)")
+    })
+    .await;
+
+    let Some(path) = picked.ok().flatten() else {
+        emit(BridgeEvent::WgConfImported {
+            private_key: String::new(),
+            address: None,
+            dns: None,
+            cancelled: true,
+            error: None,
+        });
+        return;
+    };
+
+    let content = match tokio::task::spawn_blocking(move || std::fs::read_to_string(&path)).await {
+        Ok(Ok(c)) => c,
+        Ok(Err(err)) => {
+            emit(BridgeEvent::WgConfImported {
+                private_key: String::new(),
+                address: None,
+                dns: None,
+                cancelled: false,
+                error: Some(format!("Không thể đọc file .conf: {err}")),
+            });
+            return;
+        }
+        Err(err) => {
+            emit(BridgeEvent::WgConfImported {
+                private_key: String::new(),
+                address: None,
+                dns: None,
+                cancelled: false,
+                error: Some(err.to_string()),
+            });
+            return;
+        }
+    };
+
+    match parse_wireguard_conf(&content) {
+        Ok(parsed) => {
+            emit(BridgeEvent::WgConfImported {
+                private_key: parsed.private_key,
+                address: parsed.address,
+                dns: parsed.dns,
+                cancelled: false,
+                error: None,
+            });
+        }
+        Err(err) => {
+            emit(BridgeEvent::WgConfImported {
+                private_key: String::new(),
+                address: None,
+                dns: None,
+                cancelled: false,
+                error: Some(err),
+            });
+        }
+    }
+}
+
+async fn handle_export_wg_conf(
+    state: &BridgeState,
+    server: ServerNode,
+    emit: &mut (dyn FnMut(BridgeEvent) + Send),
+) {
+    let conf_content = if is_warp_server(&server) {
+        let Ok(Some(wp)) = load_warp_profile(state.store.as_ref()) else {
+            emit(BridgeEvent::ConfExported {
+                path: None,
+                cancelled: false,
+                error: Some("Chưa có hồ sơ Cloudflare WARP.".to_owned()),
+            });
+            return;
+        };
+        let cfg = state.store.load_client_config().unwrap_or_default();
+        match validate_and_build_warp_conf(&server, &wp, &cfg) {
+            Ok((_, text)) => text,
+            Err(err) => {
+                emit(BridgeEvent::ConfExported {
+                    path: None,
+                    cancelled: false,
+                    error: Some(err.to_string()),
+                });
+                return;
+            }
+        }
+    } else {
+        let cfg = match state.proton.ensure_wg_key(false).await {
+            Ok(c) => c,
+            Err(err) => {
+                emit(BridgeEvent::ConfExported {
+                    path: None,
+                    cancelled: false,
+                    error: Some(format!("Không thể lấy khóa WireGuard: {err}")),
+                });
+                return;
+            }
+        };
+        match validate_and_build_conf(&server, &cfg) {
+            Ok((_, text)) => text,
+            Err(err) => {
+                emit(BridgeEvent::ConfExported {
+                    path: None,
+                    cancelled: false,
+                    error: Some(err.to_string()),
+                });
+                return;
+            }
+        }
+    };
+
+    let safe_name = if server.name.trim().is_empty() {
+        "FreetonVPN".to_owned()
+    } else {
+        server
+            .name
+            .chars()
+            .map(|c| {
+                if matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                    '_'
+                } else {
+                    c
+                }
+            })
+            .collect()
+    };
+    let default_filename = format!("{safe_name}.conf");
+    let picked = tokio::task::spawn_blocking(move || pick_save_conf_file(&default_filename)).await;
+
+    let Some(path) = picked.ok().flatten() else {
+        emit(BridgeEvent::ConfExported {
+            path: None,
+            cancelled: true,
+            error: None,
+        });
+        return;
+    };
+
+    let path_str = path.to_string_lossy().into_owned();
+    let write_res = tokio::task::spawn_blocking(move || std::fs::write(&path, conf_content)).await;
+    match write_res {
+        Ok(Ok(())) => {
+            emit(BridgeEvent::ConfExported {
+                path: Some(path_str),
+                cancelled: false,
+                error: None,
+            });
+        }
+        Ok(Err(err)) => {
+            emit(BridgeEvent::ConfExported {
+                path: None,
+                cancelled: false,
+                error: Some(format!("Không thể ghi file .conf: {err}")),
+            });
+        }
+        Err(err) => {
+            emit(BridgeEvent::ConfExported {
+                path: None,
+                cancelled: false,
+                error: Some(err.to_string()),
+            });
+        }
+    }
+}
+
+async fn handle_repair_service(state: &BridgeState, emit: &mut (dyn FnMut(BridgeEvent) + Send)) {
+    let Some(service_exe) = resolve_service_exe_path() else {
+        emit(BridgeEvent::ServiceRepairStatus {
+            phase: "failed".to_owned(),
+            error: Some("Không tìm thấy FreetonVPNService.exe cạnh ứng dụng.".to_owned()),
+            detail: Some("Missing sibling FreetonVPNService.exe".to_owned()),
+        });
+        return;
+    };
+
+    emit(BridgeEvent::ServiceRepairStatus {
+        phase: "launching".to_owned(),
+        error: None,
+        detail: None,
+    });
+
+    let exe_clone = service_exe.clone();
+    let launch_res = tokio::task::spawn_blocking(move || launch_elevated(&exe_clone, "--install"))
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|r| r);
+
+    if let Err(err) = launch_res {
+        emit(BridgeEvent::ServiceRepairStatus {
+            phase: "failed".to_owned(),
+            error: Some(err.clone()),
+            detail: Some(err),
+        });
+        return;
+    }
+
+    let mut last_err = "FreetonVPNService chưa phản hồi".to_owned();
+    for attempt in 0..30 {
+        let (health, tunnel, _) = query_service_status(state.pipe.as_ref()).await;
+        if health.healthy {
+            emit(BridgeEvent::ServiceHealth {
+                healthy: true,
+                error: None,
+            });
+            state.sync_tray_for_tunnel(tunnel.status);
+            emit(BridgeEvent::TunnelState(tunnel));
+            emit(BridgeEvent::ServiceRepairStatus {
+                phase: "succeeded".to_owned(),
+                error: None,
+                detail: None,
+            });
+            return;
+        }
+        if let Some(err) = health.error {
+            last_err = err;
+        }
+        if attempt + 1 < 30 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    }
+
+    emit(BridgeEvent::ServiceRepairStatus {
+        phase: "failed".to_owned(),
+        error: Some(
+            "Đã chạy cài đặt nhưng FreetonVPNService chưa phản hồi. Hãy bấm 'Kiểm tra' sau vài giây."
+                .to_owned(),
+        ),
+        detail: Some(last_err),
+    });
+}
+
+async fn handle_check_update(
+    state: &BridgeState,
+    manual: bool,
+    custom_url: Option<String>,
+    emit: &mut (dyn FnMut(BridgeEvent) + Send),
+) {
+    let cfg = state.store.load_client_config().unwrap_or_default();
+    let effective_url = custom_url
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            if cfg.debug_mode && !cfg.custom_update_url.trim().is_empty() {
+                Some(cfg.custom_update_url.trim().to_owned())
+            } else {
+                None
+            }
+        });
+
+    let fetch_res = match effective_url {
+        Some(url) => fetch_custom_update_info(&url).await,
+        None => fetch_update_info(None, None).await,
+    };
+
+    match fetch_res {
+        Ok(Some(info)) => {
+            let available = is_newer_version(APP_VERSION, &info.version);
+            let message = if available {
+                format!("Có bản mới: v{} (hiện tại v{APP_VERSION})", info.version)
+            } else {
+                format!("Bạn đang dùng phiên bản mới nhất (v{APP_VERSION}).")
+            };
+            emit(BridgeEvent::UpdateCheckResult {
+                manual,
+                available,
+                info: if available { Some(info) } else { None },
+                message,
+                error: None,
+            });
+        }
+        Ok(None) => {
+            emit(BridgeEvent::UpdateCheckResult {
+                manual,
+                available: false,
+                info: None,
+                message: format!("Bạn đang dùng phiên bản mới nhất (v{APP_VERSION})."),
+                error: None,
+            });
+        }
+        Err(err) => {
+            emit(BridgeEvent::UpdateCheckResult {
+                manual,
+                available: false,
+                info: None,
+                message: format!("Không thể kiểm tra cập nhật: {err}"),
+                error: Some(err.to_string()),
+            });
+        }
+    }
+}
+
+async fn handle_download_update(
+    state: &BridgeState,
+    info: UpdateInfo,
+    emit: &mut (dyn FnMut(BridgeEvent) + Send),
+) {
+    let (cancel_tx, mut cancel_rx) = watch::channel(false);
+    if let Some(prev) = state
+        .update_cancel
+        .lock()
+        .expect("update_cancel mutex")
+        .replace(cancel_tx)
+    {
+        let _ = prev.send(true);
+    }
+
+    let (prog_tx, mut prog_rx) = mpsc::unbounded_channel::<(u64, u64, f32)>();
+    let dest_dir = std::env::temp_dir().join("FreetonVPN-Updates");
+    let info_clone = info.clone();
+    let dl_fut = async move {
+        download_and_verify_update(&info_clone, &dest_dir, move |dl, tot, frac| {
+            let _ = prog_tx.send((dl, tot, frac));
+        })
+        .await
+    };
+    tokio::pin!(dl_fut);
+
+    let outcome = loop {
+        tokio::select! {
+            biased;
+            _ = cancel_rx.wait_for(|&c| c) => {
+                *state.update_cancel.lock().expect("update_cancel mutex") = None;
+                emit(BridgeEvent::UpdateDownloadFinished {
+                    launched_installer: false,
+                    opened_browser_url: None,
+                    cancelled: true,
+                    error: None,
+                });
+                return;
+            }
+            Some((dl, tot, frac)) = prog_rx.recv() => {
+                emit(BridgeEvent::UpdateDownloadProgress {
+                    downloaded_bytes: dl,
+                    total_bytes: tot,
+                    progress: frac,
+                });
+            }
+            res = &mut dl_fut => {
+                while let Ok((dl, tot, frac)) = prog_rx.try_recv() {
+                    emit(BridgeEvent::UpdateDownloadProgress {
+                        downloaded_bytes: dl,
+                        total_bytes: tot,
+                        progress: frac,
+                    });
+                }
+                break res;
+            }
+        }
+    };
+
+    *state.update_cancel.lock().expect("update_cancel mutex") = None;
+
+    match outcome {
+        Ok(UpdateAction::LaunchVerifiedInstaller(path)) => {
+            let launch_res = tokio::task::spawn_blocking(move || launch_elevated(&path, ""))
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|r| r);
+            match launch_res {
+                Ok(()) => {
+                    emit(BridgeEvent::UpdateDownloadFinished {
+                        launched_installer: true,
+                        opened_browser_url: None,
+                        cancelled: false,
+                        error: None,
+                    });
+                }
+                Err(err) => {
+                    emit(BridgeEvent::UpdateDownloadFinished {
+                        launched_installer: false,
+                        opened_browser_url: None,
+                        cancelled: false,
+                        error: Some(err),
+                    });
+                }
+            }
+        }
+        Ok(UpdateAction::OpenReleasePageInBrowser(url)) => {
+            let url_clone = url.clone();
+            let open_res = tokio::task::spawn_blocking(move || open_https_url(&url_clone))
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|r| r);
+            emit(BridgeEvent::UpdateDownloadFinished {
+                launched_installer: false,
+                opened_browser_url: Some(url),
+                cancelled: false,
+                error: open_res.err(),
+            });
+        }
+        Err(err) => {
+            emit(BridgeEvent::UpdateDownloadFinished {
+                launched_installer: false,
+                opened_browser_url: None,
+                cancelled: false,
+                error: Some(err.to_string()),
+            });
+        }
+    }
+}
+
+async fn handle_start_game_benchmark(
+    state: &BridgeState,
+    generation: u64,
+    game_id: &str,
+    server_id: &str,
+    candidates: Vec<ServerNode>,
+    user_location: Option<[f64; 2]>,
+    emit: &mut (dyn FnMut(BridgeEvent) + Send),
+) {
+    let Some(target) = find_game_server(game_id, server_id) else {
+        emit(BridgeEvent::GameBenchmarkUpdate {
+            generation,
+            stage: "error".to_owned(),
+            status_text: None,
+            index: None,
+            total: None,
+            direct: None,
+            node_result: None,
+            recommendation: None,
+            error: Some("Không tìm thấy máy chủ game đã chọn.".to_owned()),
+        });
+        return;
+    };
+
+    let (cancel_tx, mut cancel_rx) = watch::channel(false);
+    if let Some((prev_gen, prev_tx)) = state
+        .game_cancel
+        .lock()
+        .expect("game_cancel mutex")
+        .replace((generation, cancel_tx))
+    {
+        if prev_gen != generation {
+            let _ = prev_tx.send(true);
+        }
+    }
+
+    let total = candidates.len().min(GAME_MAX_CANDIDATES);
+    let warp_profile = load_warp_profile(state.store.as_ref()).ok().flatten();
+    let needs_proton_key = candidates.iter().any(|s| !is_warp_server(s));
+    let mut cfg = state.store.load_client_config().unwrap_or_default();
+
+    if needs_proton_key && !cfg.has_usable_key(WG_KEY_REFRESH_WINDOW_SECS) {
+        emit(BridgeEvent::GameBenchmarkUpdate {
+            generation,
+            stage: "resolving_dns".to_owned(),
+            status_text: Some("Đang kiểm tra & cấp phát khóa WireGuard...".to_owned()),
+            index: Some(0),
+            total: Some(total),
+            direct: None,
+            node_result: None,
+            recommendation: None,
+            error: None,
+        });
+
+        let key_res = tokio::select! {
+            biased;
+            _ = cancel_rx.wait_for(|&c| c) => return,
+            r = state.proton.ensure_wg_key(false) => r,
+        };
+        if *cancel_rx.borrow() {
+            return;
+        }
+        match key_res {
+            Ok(updated) => cfg = updated,
+            Err(err) => {
+                emit(BridgeEvent::GameBenchmarkUpdate {
+                    generation,
+                    stage: "error".to_owned(),
+                    status_text: None,
+                    index: None,
+                    total: None,
+                    direct: None,
+                    node_result: None,
+                    recommendation: None,
+                    error: Some(format!("Chưa có khóa WireGuard hợp lệ: {err}")),
+                });
+                return;
+            }
+        }
+    }
+
+    let loc = user_location.map(|[lat, lon]| (lat, lon));
+    let mut direct_res: Option<DirectProbeResult> = None;
+    let mut node_results: Vec<NodeGameProbeResult> = Vec::new();
+    let cancel_for_bench = cancel_rx.clone();
+
+    let bench_res = run_game_benchmark(
+        target,
+        &candidates,
+        loc,
+        &cfg,
+        warp_profile.as_ref(),
+        cancel_for_bench,
+        |prog| {
+            if *cancel_rx.borrow() {
+                return;
+            }
+            match prog {
+                GameBenchmarkProgress::ResolvingDns => emit(BridgeEvent::GameBenchmarkUpdate {
+                    generation,
+                    stage: "resolving_dns".to_owned(),
+                    status_text: Some(format!("Đang phân giải địa chỉ {}...", target.display_name)),
+                    index: Some(0),
+                    total: Some(total),
+                    direct: None,
+                    node_result: None,
+                    recommendation: None,
+                    error: None,
+                }),
+                GameBenchmarkProgress::MeasuringDirect => emit(BridgeEvent::GameBenchmarkUpdate {
+                    generation,
+                    stage: "measuring_direct".to_owned(),
+                    status_text: Some("Đang đo ping trực tiếp (không bật VPN)...".to_owned()),
+                    index: Some(0),
+                    total: Some(total),
+                    direct: None,
+                    node_result: None,
+                    recommendation: None,
+                    error: None,
+                }),
+                GameBenchmarkProgress::DirectComplete(d) => {
+                    direct_res = Some(d.clone());
+                    emit(BridgeEvent::GameBenchmarkUpdate {
+                        generation,
+                        stage: "direct_complete".to_owned(),
+                        status_text: Some("Đã xong baseline trực tiếp".to_owned()),
+                        index: Some(0),
+                        total: Some(total),
+                        direct: Some(DirectProbePayload::from(&d)),
+                        node_result: None,
+                        recommendation: None,
+                        error: None,
+                    });
+                }
+                GameBenchmarkProgress::ProbingNode {
+                    index,
+                    total: t,
+                    server_name,
+                } => emit(BridgeEvent::GameBenchmarkUpdate {
+                    generation,
+                    stage: "probing_node".to_owned(),
+                    status_text: Some(format!("Đang đo qua {server_name} ({}/{t})...", index + 1)),
+                    index: Some(index),
+                    total: Some(t),
+                    direct: None,
+                    node_result: None,
+                    recommendation: None,
+                    error: None,
+                }),
+                GameBenchmarkProgress::NodeComplete {
+                    index,
+                    total: t,
+                    result,
+                } => {
+                    node_results.push(result.clone());
+                    emit(BridgeEvent::GameBenchmarkUpdate {
+                        generation,
+                        stage: "node_complete".to_owned(),
+                        status_text: Some(format!("Đã đo xong {} ({}/{t})", result.server.name, index + 1)),
+                        index: Some(index + 1),
+                        total: Some(t),
+                        direct: None,
+                        node_result: Some(NodeGameProbePayload::from(&result)),
+                        recommendation: None,
+                        error: None,
+                    });
+                }
+            }
+        },
+    )
+    .await;
+
+    {
+        let mut guard = state.game_cancel.lock().expect("game_cancel mutex");
+        if guard.as_ref().is_some_and(|(g, _)| *g == generation) {
+            *guard = None;
+        }
+    }
+
+    if *cancel_rx.borrow() {
+        return;
+    }
+
+    match bench_res {
+        Ok(()) => {
+            sort_node_results(&mut node_results);
+            let rec = direct_res
+                .as_ref()
+                .map(|d| compute_recommendation(d, &node_results))
+                .map(|r| GameRecommendationPayload::from(&r));
+            emit(BridgeEvent::GameBenchmarkUpdate {
+                generation,
+                stage: "finished".to_owned(),
+                status_text: Some("Hoàn tất đo ping!".to_owned()),
+                index: Some(total),
+                total: Some(total),
+                direct: direct_res.as_ref().map(DirectProbePayload::from),
+                node_result: None,
+                recommendation: rec,
+                error: None,
+            });
+        }
+        Err(err) => {
+            emit(BridgeEvent::GameBenchmarkUpdate {
+                generation,
+                stage: "error".to_owned(),
+                status_text: None,
+                index: None,
+                total: None,
+                direct: None,
+                node_result: None,
+                recommendation: None,
+                error: Some(err),
+            });
+        }
+    }
+}
+
+async fn handle_start_tray(state: &BridgeState, emit: &mut (dyn FnMut(BridgeEvent) + Send)) {
+    {
+        if state.tray.lock().expect("tray mutex").is_some() {
+            return;
+        }
+    }
+    let Some(tx) = state.event_tx.lock().expect("event_tx mutex").clone() else {
+        return;
+    };
+    let (_, tunnel, _) = query_service_status(state.pipe.as_ref()).await;
+    let initial = match tunnel.status {
+        TunnelStatusKind::Disconnected => TrayVisualState::Idle,
+        TunnelStatusKind::Connecting | TunnelStatusKind::Verifying => TrayVisualState::Connecting,
+        TunnelStatusKind::Connected | TunnelStatusKind::Unverified => TrayVisualState::Connected,
+    };
+    match TrayRuntime::start(
+        initial,
+        Arc::new(move |action| {
+            let _ = tx.send(BridgeEvent::TrayAction { action });
+        }),
+    ) {
+        Ok(runtime) => {
+            *state.tray.lock().expect("tray mutex") = Some(runtime);
+        }
+        Err(err) => {
+            emit(BridgeEvent::Error {
+                command: Some("start_tray".to_owned()),
+                message: err,
+            });
+        }
+    }
+}
+
+async fn handle_shutdown_on_exit(state: &BridgeState, emit: &mut (dyn FnMut(BridgeEvent) + Send)) {
+    state.shutdown_tray();
+    let res = state
+        .pipe
+        .send_request(&ServiceRequest::ShutdownTunnelOnExit, PIPE_CONTROL_TIMEOUT)
+        .await;
+    let error = match res {
+        Ok(ServiceResponse::Ok) | Ok(ServiceResponse::Status(_)) => None,
+        Ok(ServiceResponse::Error { message, .. }) => Some(message),
+        Err(PipeError::Unavailable(_)) => None,
+        Err(err) => Some(err.to_string()),
+    };
+    emit(BridgeEvent::ExitReady { error });
 }
 
 #[cfg(test)]
@@ -1471,5 +2655,75 @@ mod tests {
             e,
             BridgeEvent::TunnelState(t) if t.live_public_ip.as_deref() == Some("198.51.100.42")
         )));
+    }
+
+    #[tokio::test]
+    async fn init_emits_game_catalog_and_save_settings_persists_all_fields() {
+        let store = Arc::new(MemoryStore::default());
+        let pipe = Arc::new(MockPipe::with_responses(vec![Ok(ServiceResponse::Status(
+            TunnelHealthState::Disconnected,
+        ))]));
+        let state = BridgeState::for_test(
+            store.clone(),
+            pipe,
+            std::env::temp_dir().join("ft_save_settings.json"),
+            None,
+            None,
+        );
+
+        let mut init_events = Vec::new();
+        handle_command(&state, BridgeCommand::Init, &mut |e| init_events.push(e)).await;
+        assert!(init_events.iter().any(|e| matches!(
+            e,
+            BridgeEvent::InitState { game_catalog, .. } if game_catalog.len() >= 3
+        )));
+
+        let mut save_events = Vec::new();
+        handle_command(
+            &state,
+            BridgeCommand::SaveSettings {
+                private_key: String::new(),
+                address: "10.2.0.2/32".to_owned(),
+                dns: "1.1.1.1".to_owned(),
+                port: "51820".to_owned(),
+                animations_enabled: true,
+                auto_check_update: false,
+                debug_mode: true,
+                custom_update_url: "https://example.com/version.json".to_owned(),
+                allow_lan_access: true,
+                excluded_ips: "100.64.0.0/10".to_owned(),
+                ui_theme: freeton_core::storage::UiThemeMode::Oled,
+                startup_enabled: None,
+            },
+            &mut |e| save_events.push(e),
+        )
+        .await;
+        assert!(save_events.iter().any(|e| matches!(
+            e,
+            BridgeEvent::SettingsSaved { client_config, .. }
+                if client_config.allow_lan_access
+                    && client_config.debug_mode
+                    && client_config.excluded_ips == "100.64.0.0/10"
+        )));
+        let loaded = store.load_client_config().unwrap();
+        assert!(loaded.allow_lan_access);
+        assert!(loaded.debug_mode);
+        assert_eq!(loaded.dns, "1.1.1.1");
+    }
+
+    #[tokio::test]
+    async fn shutdown_on_exit_emits_exit_ready() {
+        let store = Arc::new(MemoryStore::default());
+        let pipe = Arc::new(MockPipe::with_responses(vec![Ok(ServiceResponse::Ok)]));
+        let state = BridgeState::for_test(
+            store,
+            pipe,
+            std::env::temp_dir().join("ft_exit_ready.json"),
+            None,
+            None,
+        );
+        let mut events = Vec::new();
+        handle_command(&state, BridgeCommand::ShutdownOnExit, &mut |e| events.push(e)).await;
+        assert!(events.iter().any(|e| matches!(e, BridgeEvent::ExitReady { error: None })));
     }
 }

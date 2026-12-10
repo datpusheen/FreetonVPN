@@ -4,6 +4,7 @@ import 'package:freeton_flutter/globe/globe_widget.dart';
 import 'package:freeton_flutter/state/app_controller.dart';
 import 'package:freeton_flutter/theme/freeton_theme.dart';
 import 'package:freeton_flutter/ui/country_flag_badge.dart';
+import 'package:freeton_flutter/ui/dialogs.dart';
 import 'package:freeton_flutter/ui/status_card.dart';
 
 class HomeScreen extends StatelessWidget {
@@ -46,28 +47,54 @@ class HomeScreen extends StatelessWidget {
                     color: scheme.errorContainer,
                     borderRadius: BorderRadius.circular(16),
                   ),
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  child: Row(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 8, 6),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.warning_amber_rounded, color: scheme.onErrorContainer, size: 18),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'FreetonVPNService chưa phản hồi (${controller.serviceHealth.error ?? "không kết nối được"}).',
-                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                color: scheme.onErrorContainer,
-                              ),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                      Row(
+                        children: [
+                          Icon(Icons.warning_amber_rounded, color: scheme.onErrorContainer, size: 18),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'FreetonVPNService chưa phản hồi (${controller.serviceHealth.error ?? "không kết nối được"}).',
+                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    color: scheme.onErrorContainer,
+                                  ),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
                       ),
-                      TextButton(
-                        onPressed: controller.refreshStatus,
-                        style: TextButton.styleFrom(
-                          foregroundColor: scheme.onErrorContainer,
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: Wrap(
+                          spacing: 4,
+                          children: [
+                            TextButton(
+                              onPressed: () => showServiceRepairDialog(context, controller),
+                              style: TextButton.styleFrom(
+                                foregroundColor: scheme.onErrorContainer,
+                                padding: const EdgeInsets.symmetric(horizontal: 8),
+                                minimumSize: const Size(0, 30),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              child: const Text('Sửa (UAC)'),
+                            ),
+                            TextButton(
+                              onPressed: controller.refreshStatus,
+                              style: TextButton.styleFrom(
+                                foregroundColor: scheme.onErrorContainer,
+                                padding: const EdgeInsets.symmetric(horizontal: 8),
+                                minimumSize: const Size(0, 30),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              child: const Text('Thử kiểm tra lại'),
+                            ),
+                          ],
                         ),
-                        child: const Text('Thử kiểm tra lại'),
                       ),
                     ],
                   ),

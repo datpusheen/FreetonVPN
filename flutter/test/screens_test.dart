@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:freeton_flutter/bridge/bridge_client.dart';
@@ -49,6 +50,11 @@ Future<AppController> _seededController(_ScreenTestTransport t, {bool loggedIn =
         ServerNode(name: 'SG-FREE#1', country: 'SG', city: 'Singapore', load: 30, pingMs: 25),
         ServerNode(name: 'JP-FREE#2', country: 'JP', city: 'Tokyo', load: 45, pingMs: 55),
         ServerNode(name: 'US-FREE#9', country: 'US', city: 'New York', load: 20, pingMs: 185),
+        ServerNode(name: 'HK-FREE#4', country: 'HK', city: 'Hong Kong', load: 15, pingMs: 35),
+        ServerNode(name: 'DE-FREE#5', country: 'DE', city: 'Frankfurt', load: 35, pingMs: 160),
+        ServerNode(name: 'FR-FREE#6', country: 'FR', city: 'Paris', load: 40, pingMs: 170),
+        ServerNode(name: 'NL-FREE#7', country: 'NL', city: 'Amsterdam', load: 50, pingMs: 175),
+        ServerNode(name: 'RO-FREE#8', country: 'RO', city: 'Bucharest', load: 22, pingMs: 195),
       ],
       warp: warp,
       serviceHealth: const ServiceHealth(healthy: true),
@@ -75,12 +81,36 @@ void main() {
 
     expect(find.text('SG-FREE#1'), findsOneWidget);
     expect(find.text('JP-FREE#2'), findsOneWidget);
+    expect(find.widgetWithText(FilterChip, 'Hồng Kông'), findsOneWidget);
+
+    // Verify mouse-wheel scroll moves the horizontal country filter bar.
+    final listFinder = find.descendant(
+      of: find.byKey(const Key('drawer_country_wheel_area')),
+      matching: find.byType(ListView),
+    );
+    final chipScrollCtrl = tester.widget<ListView>(listFinder).controller!;
+    expect(chipScrollCtrl.offset, 0.0);
+    final pointer = TestPointer(1, PointerDeviceKind.mouse);
+    final center = tester.getCenter(find.byKey(const Key('drawer_country_wheel_area')));
+    await tester.sendEventToBinding(pointer.hover(center));
+    await tester.sendEventToBinding(pointer.scroll(const Offset(0, 140)));
+    await tester.pump();
+    expect(chipScrollCtrl.offset, greaterThan(0.0));
+
+    // Verify pill sort menu works cleanly.
+    await tester.tap(find.byKey(const Key('drawer_sort_button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(MenuItemButton, 'Ping'));
+    await tester.pumpAndSettle();
+    expect(find.text('Ping'), findsWidgets);
 
     await tester.tap(find.widgetWithText(FilterChip, 'Nhật Bản'));
     await tester.pump();
     expect(find.text('JP-FREE#2'), findsOneWidget);
     expect(find.text('SG-FREE#1'), findsNothing);
 
+    await tester.sendEventToBinding(pointer.scroll(const Offset(0, -200)));
+    await tester.pump();
     await tester.tap(find.widgetWithText(FilterChip, 'Tất cả'));
     await tester.pump();
     await tester.enterText(find.byType(TextField), 'New York');
@@ -150,10 +180,26 @@ void main() {
       t.sent.any((c) => c['type'] == 'update_ui_prefs' && c['animations_enabled'] == true),
       isTrue,
     );
+
+    final lanTile = find.text('Cho phép truy cập mạng LAN nội bộ');
+    await tester.scrollUntilVisible(
+      lanTile,
+      200.0,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pump();
+    await tester.tap(lanTile);
+    await tester.pump();
+    await tester.tap(find.widgetWithText(FilledButton, 'Lưu & Áp dụng'));
+    await tester.pump();
+    expect(
+      t.sent.any((c) => c['type'] == 'save_settings' && c['allow_lan_access'] == true),
+      isTrue,
+    );
     await tester.runAsync(ctrl.disposeController);
   });
 
-  testWidgets('AccountsSheet triggers Proton logout and WARP register/delete', (tester) async {
+  testWidgets('AccountsSheet triggers Proton logout confirm, WARP register/import/delete', (tester) async {
     final t = _ScreenTestTransport();
     final ctrl = await _seededController(t);
 
@@ -161,6 +207,12 @@ void main() {
     await tester.pump();
 
     expect(find.text('user@proton.me'), findsOneWidget);
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Nhập .conf'));
+    await tester.pump();
+    expect(t.sent.any((c) => c['type'] == 'import_warp_conf'), isTrue);
+    t.emit(const WarpUpdatedEvent(warp: null, serverNode: null, error: null));
+    await tester.pump();
+
     await tester.tap(find.widgetWithText(FilledButton, 'Kích hoạt tự động'));
     await tester.pump();
     expect(t.sent.any((c) => c['type'] == 'warp_register'), isTrue);
@@ -191,6 +243,9 @@ void main() {
     expect(t.sent.any((c) => c['type'] == 'warp_delete'), isTrue);
 
     await tester.tap(find.widgetWithText(OutlinedButton, 'Đăng xuất'));
+    await tester.pump();
+    expect(find.textContaining('Bạn có muốn đăng xuất'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Đăng xuất'));
     await tester.pump();
     expect(t.sent.any((c) => c['type'] == 'logout'), isTrue);
     await tester.runAsync(ctrl.disposeController);

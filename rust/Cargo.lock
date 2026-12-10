@@ -1578,11 +1578,16 @@ name = "freeton-bridge"
 version = "3.3.0"
 dependencies = [
  "freeton-core",
+ "rfd",
  "serde",
  "serde_json",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "tray-icon",
+ "url",
+ "webview2-com",
  "windows",
 ]
 

@@ -16,6 +16,390 @@ NoticeLevel parseNoticeLevel(String? raw) {
 
 enum TunnelStatus { disconnected, connecting, disconnecting, verifying, connected, unverified }
 
+enum GameRegionGroup {
+  asia('Châu Á'),
+  europe('Châu Âu'),
+  americas('Châu Mỹ');
+
+  const GameRegionGroup(this.label);
+  final String label;
+}
+
+GameRegionGroup parseGameRegionGroup(String? raw) {
+  return switch (raw) {
+    'europe' => GameRegionGroup.europe,
+    'americas' => GameRegionGroup.americas,
+    _ => GameRegionGroup.asia,
+  };
+}
+
+enum TrayActionKind { openWindow, toggleVpn, openSettings, openAbout, exit }
+
+TrayActionKind? parseTrayActionKind(String? raw) {
+  return switch (raw) {
+    'open_window' => TrayActionKind.openWindow,
+    'toggle_vpn' => TrayActionKind.toggleVpn,
+    'open_settings' => TrayActionKind.openSettings,
+    'open_about' => TrayActionKind.openAbout,
+    'exit' => TrayActionKind.exit,
+    _ => null,
+  };
+}
+
+enum ServiceRepairPhase { idle, launching, succeeded, failed }
+
+@immutable
+class ErrorDetailInfo {
+  const ErrorDetailInfo({
+    required this.title,
+    required this.message,
+    required this.detail,
+  });
+
+  final String title;
+  final String message;
+  final String detail;
+}
+
+@immutable
+class ClientConfigModel {
+  const ClientConfigModel({
+    this.privateKey = '',
+    this.publicKey = '',
+    this.expiration = 0,
+    this.address = '10.2.0.2/32',
+    this.dns = '10.2.0.1, 1.1.1.1',
+    this.port = '51820',
+    this.animationsEnabled = true,
+    this.autoCheckUpdate = true,
+    this.debugMode = false,
+    this.customUpdateUrl = '',
+    this.allowLanAccess = false,
+    this.excludedIps = '',
+    this.uiTheme = FreetonThemeMode.teal,
+  });
+
+  final String privateKey;
+  final String publicKey;
+  final int expiration;
+  final String address;
+  final String dns;
+  final String port;
+  final bool animationsEnabled;
+  final bool autoCheckUpdate;
+  final bool debugMode;
+  final String customUpdateUrl;
+  final bool allowLanAccess;
+  final String excludedIps;
+  final FreetonThemeMode uiTheme;
+
+  ClientConfigModel copyWith({
+    String? privateKey,
+    String? publicKey,
+    int? expiration,
+    String? address,
+    String? dns,
+    String? port,
+    bool? animationsEnabled,
+    bool? autoCheckUpdate,
+    bool? debugMode,
+    String? customUpdateUrl,
+    bool? allowLanAccess,
+    String? excludedIps,
+    FreetonThemeMode? uiTheme,
+  }) {
+    return ClientConfigModel(
+      privateKey: privateKey ?? this.privateKey,
+      publicKey: publicKey ?? this.publicKey,
+      expiration: expiration ?? this.expiration,
+      address: address ?? this.address,
+      dns: dns ?? this.dns,
+      port: port ?? this.port,
+      animationsEnabled: animationsEnabled ?? this.animationsEnabled,
+      autoCheckUpdate: autoCheckUpdate ?? this.autoCheckUpdate,
+      debugMode: debugMode ?? this.debugMode,
+      customUpdateUrl: customUpdateUrl ?? this.customUpdateUrl,
+      allowLanAccess: allowLanAccess ?? this.allowLanAccess,
+      excludedIps: excludedIps ?? this.excludedIps,
+      uiTheme: uiTheme ?? this.uiTheme,
+    );
+  }
+
+  factory ClientConfigModel.fromJson(Map<String, dynamic> json) {
+    return ClientConfigModel(
+      privateKey: (json['private_key'] as String?) ?? '',
+      publicKey: (json['public_key'] as String?) ?? '',
+      expiration: (json['expiration'] as num?)?.toInt() ?? 0,
+      address: (json['address'] as String?) ?? '10.2.0.2/32',
+      dns: (json['dns'] as String?) ?? '10.2.0.1, 1.1.1.1',
+      port: (json['port'] as String?) ?? '51820',
+      animationsEnabled: (json['animations_enabled'] as bool?) ?? true,
+      autoCheckUpdate: (json['auto_check_update'] as bool?) ?? true,
+      debugMode: (json['debug_mode'] as bool?) ?? false,
+      customUpdateUrl: (json['custom_update_url'] as String?) ?? '',
+      allowLanAccess: (json['allow_lan_access'] as bool?) ?? false,
+      excludedIps: (json['excluded_ips'] as String?) ?? '',
+      uiTheme: FreetonThemeMode.fromWire(json['ui_theme'] as String?),
+    );
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'private_key': privateKey,
+        'public_key': publicKey,
+        'expiration': expiration,
+        'address': address,
+        'dns': dns,
+        'port': port,
+        'animations_enabled': animationsEnabled,
+        'auto_check_update': autoCheckUpdate,
+        'debug_mode': debugMode,
+        'custom_update_url': customUpdateUrl,
+        'allow_lan_access': allowLanAccess,
+        'excluded_ips': excludedIps,
+        'ui_theme': uiTheme.wireName,
+      };
+}
+
+@immutable
+class GameServerTargetModel {
+  const GameServerTargetModel({
+    required this.id,
+    required this.displayName,
+    required this.region,
+    required this.probeHost,
+    required this.probePort,
+    required this.protocol,
+    required this.latitude,
+    required this.longitude,
+  });
+
+  final String id;
+  final String displayName;
+  final GameRegionGroup region;
+  final String probeHost;
+  final int probePort;
+  final String protocol;
+  final double latitude;
+  final double longitude;
+
+  factory GameServerTargetModel.fromJson(Map<String, dynamic> json) {
+    return GameServerTargetModel(
+      id: (json['id'] as String?) ?? '',
+      displayName: (json['display_name'] as String?) ?? '',
+      region: parseGameRegionGroup(json['region'] as String?),
+      probeHost: (json['probe_host'] as String?) ?? '',
+      probePort: (json['probe_port'] as num?)?.toInt() ?? 80,
+      protocol: (json['protocol'] as String?) ?? 'http_keep_alive',
+      latitude: (json['latitude'] as num?)?.toDouble() ?? 0.0,
+      longitude: (json['longitude'] as num?)?.toDouble() ?? 0.0,
+    );
+  }
+}
+
+@immutable
+class GameProfileModel {
+  const GameProfileModel({
+    required this.id,
+    required this.displayName,
+    required this.servers,
+  });
+
+  final String id;
+  final String displayName;
+  final List<GameServerTargetModel> servers;
+
+  factory GameProfileModel.fromJson(Map<String, dynamic> json) {
+    final rawServers = json['servers'];
+    final parsedServers = rawServers is List
+        ? rawServers
+            .whereType<Map<String, dynamic>>()
+            .map(GameServerTargetModel.fromJson)
+            .toList()
+        : const <GameServerTargetModel>[];
+    return GameProfileModel(
+      id: (json['id'] as String?) ?? '',
+      displayName: (json['display_name'] as String?) ?? '',
+      servers: parsedServers,
+    );
+  }
+}
+
+@immutable
+class DirectProbeResultModel {
+  const DirectProbeResultModel({
+    this.samplesMs = const [],
+    this.medianMs,
+    this.jitterMs,
+    this.error,
+  });
+
+  final List<double> samplesMs;
+  final double? medianMs;
+  final double? jitterMs;
+  final String? error;
+
+  factory DirectProbeResultModel.fromJson(Map<String, dynamic> json) {
+    final rawSamples = json['samples_ms'];
+    return DirectProbeResultModel(
+      samplesMs: rawSamples is List
+          ? rawSamples.whereType<num>().map((n) => n.toDouble()).toList()
+          : const [],
+      medianMs: (json['median_ms'] as num?)?.toDouble(),
+      jitterMs: (json['jitter_ms'] as num?)?.toDouble(),
+      error: json['error'] as String?,
+    );
+  }
+}
+
+@immutable
+class NodeGameProbeResultModel {
+  const NodeGameProbeResultModel({
+    required this.server,
+    this.handshakeMs,
+    this.samplesMs = const [],
+    this.medianMs,
+    this.jitterMs,
+    this.error,
+    this.attempts = 0,
+  });
+
+  final ServerNode server;
+  final double? handshakeMs;
+  final List<double> samplesMs;
+  final double? medianMs;
+  final double? jitterMs;
+  final String? error;
+  final int attempts;
+
+  factory NodeGameProbeResultModel.fromJson(Map<String, dynamic> json) {
+    final rawSamples = json['samples_ms'];
+    return NodeGameProbeResultModel(
+      server: ServerNode.fromJson(
+        (json['server'] as Map<String, dynamic>?) ?? const <String, dynamic>{},
+      ),
+      handshakeMs: (json['handshake_ms'] as num?)?.toDouble(),
+      samplesMs: rawSamples is List
+          ? rawSamples.whereType<num>().map((n) => n.toDouble()).toList()
+          : const [],
+      medianMs: (json['median_ms'] as num?)?.toDouble(),
+      jitterMs: (json['jitter_ms'] as num?)?.toDouble(),
+      error: json['error'] as String?,
+      attempts: (json['attempts'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+sealed class GameRecommendationModel {
+  const GameRecommendationModel();
+
+  static GameRecommendationModel? fromJson(Map<String, dynamic>? json) {
+    if (json == null) return null;
+    return switch (json['kind']) {
+      'use_vpn' => UseVpnRecommendation(
+          nodeIndex: (json['node_index'] as num?)?.toInt() ?? 0,
+          pingMs: (json['ping_ms'] as num?)?.toDouble() ?? 0.0,
+          deltaMs: (json['delta_ms'] as num?)?.toDouble() ?? 0.0,
+        ),
+      'keep_direct' => KeepDirectRecommendation(
+          directMs: (json['direct_ms'] as num?)?.toDouble() ?? 0.0,
+          bestVpnMs: (json['best_vpn_ms'] as num?)?.toDouble(),
+          deltaMs: (json['delta_ms'] as num?)?.toDouble(),
+        ),
+      'no_reachable_path' => const NoReachablePathRecommendation(),
+      _ => null,
+    };
+  }
+}
+
+class UseVpnRecommendation extends GameRecommendationModel {
+  const UseVpnRecommendation({
+    required this.nodeIndex,
+    required this.pingMs,
+    required this.deltaMs,
+  });
+  final int nodeIndex;
+  final double pingMs;
+  final double deltaMs;
+}
+
+class KeepDirectRecommendation extends GameRecommendationModel {
+  const KeepDirectRecommendation({
+    required this.directMs,
+    this.bestVpnMs,
+    this.deltaMs,
+  });
+  final double directMs;
+  final double? bestVpnMs;
+  final double? deltaMs;
+}
+
+class NoReachablePathRecommendation extends GameRecommendationModel {
+  const NoReachablePathRecommendation();
+}
+
+@immutable
+class UpdateInfoModel {
+  const UpdateInfoModel({
+    required this.version,
+    required this.releaseDate,
+    required this.title,
+    required this.changelog,
+    required this.downloadUrl,
+    required this.fileSizeBytes,
+    required this.sha256,
+    required this.mandatory,
+    required this.minSupportedVersion,
+  });
+
+  final String version;
+  final String releaseDate;
+  final String title;
+  final List<String> changelog;
+  final String downloadUrl;
+  final int fileSizeBytes;
+  final String sha256;
+  final bool mandatory;
+  final String minSupportedVersion;
+
+  bool get hasValidSha256 =>
+      sha256.trim().length == 64 && RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(sha256.trim());
+
+  String get formattedSize {
+    if (fileSizeBytes <= 0) return '';
+    if (fileSizeBytes >= 1024 * 1024) {
+      return '${(fileSizeBytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    }
+    return '${(fileSizeBytes / 1024).clamp(1, 1024).round()} KB';
+  }
+
+  factory UpdateInfoModel.fromJson(Map<String, dynamic> json) {
+    final rawLog = json['changelog'];
+    return UpdateInfoModel(
+      version: (json['version'] as String?) ?? '',
+      releaseDate: (json['release_date'] as String?) ?? '',
+      title: (json['title'] as String?) ?? '',
+      changelog: rawLog is List ? rawLog.whereType<String>().toList() : const [],
+      downloadUrl: (json['download_url'] as String?) ?? '',
+      fileSizeBytes: (json['file_size_bytes'] as num?)?.toInt() ?? 0,
+      sha256: (json['sha256'] as String?) ?? '',
+      mandatory: (json['mandatory'] as bool?) ?? false,
+      minSupportedVersion: (json['min_supported_version'] as String?) ?? '',
+    );
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'version': version,
+        'release_date': releaseDate,
+        'title': title,
+        'changelog': changelog,
+        'download_url': downloadUrl,
+        'file_size_bytes': fileSizeBytes,
+        'sha256': sha256,
+        'mandatory': mandatory,
+        'min_supported_version': minSupportedVersion,
+      };
+}
+
 TunnelStatus parseTunnelStatus(String? raw) {
   return switch (raw) {
     'connecting' => TunnelStatus.connecting,
@@ -314,7 +698,87 @@ sealed class BridgeEvent {
               ? ServerNode.fromJson(json['server_node'] as Map<String, dynamic>)
               : null,
           error: json['error'] as String?,
+          notice: json['notice'] as String?,
         ),
+      'settings_saved' => SettingsSavedEvent(
+          clientConfig: json['client_config'] is Map<String, dynamic>
+              ? ClientConfigModel.fromJson(json['client_config'] as Map<String, dynamic>)
+              : const ClientConfigModel(),
+          startupEnabled: (json['startup_enabled'] as bool?) ?? false,
+          warning: json['warning'] as String?,
+        ),
+      'wg_key_fetched' => WgKeyFetchedEvent(
+          privateKey: (json['private_key'] as String?) ?? '',
+          publicKey: (json['public_key'] as String?) ?? '',
+          expiration: (json['expiration'] as num?)?.toInt() ?? 0,
+          address: (json['address'] as String?) ?? '',
+          error: json['error'] as String?,
+        ),
+      'wg_conf_imported' => WgConfImportedEvent(
+          privateKey: (json['private_key'] as String?) ?? '',
+          address: json['address'] as String?,
+          dns: json['dns'] as String?,
+          cancelled: (json['cancelled'] as bool?) ?? false,
+          error: json['error'] as String?,
+        ),
+      'conf_exported' => ConfExportedEvent(
+          path: json['path'] as String?,
+          cancelled: (json['cancelled'] as bool?) ?? false,
+          error: json['error'] as String?,
+        ),
+      'service_repair_status' => ServiceRepairStatusEvent(
+          phase: switch (json['phase']) {
+            'launching' => ServiceRepairPhase.launching,
+            'succeeded' => ServiceRepairPhase.succeeded,
+            'failed' => ServiceRepairPhase.failed,
+            _ => ServiceRepairPhase.idle,
+          },
+          error: json['error'] as String?,
+          detail: json['detail'] as String?,
+        ),
+      'update_check_result' => UpdateCheckResultEvent(
+          manual: (json['manual'] as bool?) ?? false,
+          available: (json['available'] as bool?) ?? false,
+          info: json['info'] is Map<String, dynamic>
+              ? UpdateInfoModel.fromJson(json['info'] as Map<String, dynamic>)
+              : null,
+          message: (json['message'] as String?) ?? '',
+          error: json['error'] as String?,
+        ),
+      'update_download_progress' => UpdateDownloadProgressEvent(
+          downloadedBytes: (json['downloaded_bytes'] as num?)?.toInt() ?? 0,
+          totalBytes: (json['total_bytes'] as num?)?.toInt() ?? 0,
+          progress: (json['progress'] as num?)?.toDouble() ?? 0.0,
+        ),
+      'update_download_finished' => UpdateDownloadFinishedEvent(
+          launchedInstaller: (json['launched_installer'] as bool?) ?? false,
+          openedBrowserUrl: json['opened_browser_url'] as String?,
+          cancelled: (json['cancelled'] as bool?) ?? false,
+          error: json['error'] as String?,
+        ),
+      'game_benchmark_update' => GameBenchmarkUpdateEvent(
+          generation: (json['generation'] as num?)?.toInt() ?? 0,
+          stage: (json['stage'] as String?) ?? '',
+          statusText: json['status_text'] as String?,
+          index: (json['index'] as num?)?.toInt(),
+          total: (json['total'] as num?)?.toInt(),
+          direct: json['direct'] is Map<String, dynamic>
+              ? DirectProbeResultModel.fromJson(json['direct'] as Map<String, dynamic>)
+              : null,
+          nodeResult: json['node_result'] is Map<String, dynamic>
+              ? NodeGameProbeResultModel.fromJson(
+                  json['node_result'] as Map<String, dynamic>,
+                )
+              : null,
+          recommendation: GameRecommendationModel.fromJson(
+            json['recommendation'] as Map<String, dynamic>?,
+          ),
+          error: json['error'] as String?,
+        ),
+      'tray_action' => TrayActionEvent(
+          action: parseTrayActionKind(json['action'] as String?),
+        ),
+      'exit_ready' => ExitReadyEvent(error: json['error'] as String?),
       'error' => BridgeErrorEvent(
           command: json['command'] as String?,
           message: (json['message'] as String?) ?? 'Unknown bridge error',
@@ -344,10 +808,15 @@ class InitStateEvent extends BridgeEvent {
     required this.warp,
     required this.serviceHealth,
     required this.tunnelState,
+    this.appVersion = '3.3.0',
+    this.clientConfig = const ClientConfigModel(),
+    this.startupEnabled = false,
+    this.gameCatalog = const [],
   });
 
   final bool isLoggedIn;
   final String? account;
+  final String appVersion;
   final FreetonThemeMode uiTheme;
   final bool animationsEnabled;
   final List<int>? windowsAccentRgb;
@@ -356,6 +825,9 @@ class InitStateEvent extends BridgeEvent {
   final WarpSummary? warp;
   final ServiceHealth serviceHealth;
   final TunnelState tunnelState;
+  final ClientConfigModel clientConfig;
+  final bool startupEnabled;
+  final List<GameProfileModel> gameCatalog;
 
   Color? get windowsAccentColor {
     final rgb = windowsAccentRgb;
@@ -366,11 +838,24 @@ class InitStateEvent extends BridgeEvent {
   factory InitStateEvent.fromJson(Map<String, dynamic> json) {
     final rgbRaw = json['windows_accent_rgb'];
     final rgb = rgbRaw is List ? rgbRaw.whereType<num>().map((n) => n.toInt()).toList() : null;
+    final catalogRaw = json['game_catalog'];
+    final catalog = catalogRaw is List
+        ? catalogRaw
+            .whereType<Map<String, dynamic>>()
+            .map(GameProfileModel.fromJson)
+            .toList()
+        : const <GameProfileModel>[];
+    final theme = FreetonThemeMode.fromWire(json['ui_theme'] as String?);
+    final anim = (json['animations_enabled'] as bool?) ?? true;
+    final cfg = json['client_config'] is Map<String, dynamic>
+        ? ClientConfigModel.fromJson(json['client_config'] as Map<String, dynamic>)
+        : ClientConfigModel(uiTheme: theme, animationsEnabled: anim);
     return InitStateEvent(
       isLoggedIn: (json['is_logged_in'] as bool?) ?? false,
       account: json['account'] as String?,
-      uiTheme: FreetonThemeMode.fromWire(json['ui_theme'] as String?),
-      animationsEnabled: (json['animations_enabled'] as bool?) ?? true,
+      appVersion: (json['app_version'] as String?) ?? '3.3.0',
+      uiTheme: theme,
+      animationsEnabled: anim,
       windowsAccentRgb: rgb,
       userLocation: json['user_location'] is Map<String, dynamic>
           ? UserLocation.fromJson(json['user_location'] as Map<String, dynamic>)
@@ -385,6 +870,9 @@ class InitStateEvent extends BridgeEvent {
       tunnelState: json['tunnel_state'] is Map<String, dynamic>
           ? TunnelState.fromJson(json['tunnel_state'] as Map<String, dynamic>)
           : const TunnelState(status: TunnelStatus.disconnected),
+      clientConfig: cfg,
+      startupEnabled: (json['startup_enabled'] as bool?) ?? false,
+      gameCatalog: catalog,
     );
   }
 }
@@ -484,9 +972,146 @@ class WarpUpdatedEvent extends BridgeEvent {
     required this.warp,
     required this.serverNode,
     required this.error,
+    this.notice,
   });
   final WarpSummary? warp;
   final ServerNode? serverNode;
+  final String? error;
+  final String? notice;
+}
+
+class SettingsSavedEvent extends BridgeEvent {
+  const SettingsSavedEvent({
+    required this.clientConfig,
+    required this.startupEnabled,
+    this.warning,
+  });
+  final ClientConfigModel clientConfig;
+  final bool startupEnabled;
+  final String? warning;
+}
+
+class WgKeyFetchedEvent extends BridgeEvent {
+  const WgKeyFetchedEvent({
+    required this.privateKey,
+    required this.publicKey,
+    required this.expiration,
+    required this.address,
+    this.error,
+  });
+  final String privateKey;
+  final String publicKey;
+  final int expiration;
+  final String address;
+  final String? error;
+}
+
+class WgConfImportedEvent extends BridgeEvent {
+  const WgConfImportedEvent({
+    required this.privateKey,
+    this.address,
+    this.dns,
+    this.cancelled = false,
+    this.error,
+  });
+  final String privateKey;
+  final String? address;
+  final String? dns;
+  final bool cancelled;
+  final String? error;
+}
+
+class ConfExportedEvent extends BridgeEvent {
+  const ConfExportedEvent({
+    this.path,
+    this.cancelled = false,
+    this.error,
+  });
+  final String? path;
+  final bool cancelled;
+  final String? error;
+}
+
+class ServiceRepairStatusEvent extends BridgeEvent {
+  const ServiceRepairStatusEvent({
+    required this.phase,
+    this.error,
+    this.detail,
+  });
+  final ServiceRepairPhase phase;
+  final String? error;
+  final String? detail;
+}
+
+class UpdateCheckResultEvent extends BridgeEvent {
+  const UpdateCheckResultEvent({
+    required this.manual,
+    required this.available,
+    this.info,
+    required this.message,
+    this.error,
+  });
+  final bool manual;
+  final bool available;
+  final UpdateInfoModel? info;
+  final String message;
+  final String? error;
+}
+
+class UpdateDownloadProgressEvent extends BridgeEvent {
+  const UpdateDownloadProgressEvent({
+    required this.downloadedBytes,
+    required this.totalBytes,
+    required this.progress,
+  });
+  final int downloadedBytes;
+  final int totalBytes;
+  final double progress;
+}
+
+class UpdateDownloadFinishedEvent extends BridgeEvent {
+  const UpdateDownloadFinishedEvent({
+    required this.launchedInstaller,
+    this.openedBrowserUrl,
+    this.cancelled = false,
+    this.error,
+  });
+  final bool launchedInstaller;
+  final String? openedBrowserUrl;
+  final bool cancelled;
+  final String? error;
+}
+
+class GameBenchmarkUpdateEvent extends BridgeEvent {
+  const GameBenchmarkUpdateEvent({
+    required this.generation,
+    required this.stage,
+    this.statusText,
+    this.index,
+    this.total,
+    this.direct,
+    this.nodeResult,
+    this.recommendation,
+    this.error,
+  });
+  final int generation;
+  final String stage;
+  final String? statusText;
+  final int? index;
+  final int? total;
+  final DirectProbeResultModel? direct;
+  final NodeGameProbeResultModel? nodeResult;
+  final GameRecommendationModel? recommendation;
+  final String? error;
+}
+
+class TrayActionEvent extends BridgeEvent {
+  const TrayActionEvent({this.action});
+  final TrayActionKind? action;
+}
+
+class ExitReadyEvent extends BridgeEvent {
+  const ExitReadyEvent({this.error});
   final String? error;
 }
 

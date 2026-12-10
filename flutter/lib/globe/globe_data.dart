@@ -23,12 +23,35 @@ const Map<String, String> countryNames = {
   'AU': 'Úc (AU)',
   'BR': 'Brazil (BR)',
   'IN': 'Ấn Độ (IN)',
+  'HK': 'Hồng Kông (HK)',
+  'TW': 'Đài Loan (TW)',
+  'KR': 'Hàn Quốc (KR)',
+  'TH': 'Thái Lan (TH)',
+  'VN': 'Việt Nam (VN)',
+  'UK': 'Vương quốc Anh (GB)',
+  'UA': 'Ukraine (UA)',
+  'PT': 'Bồ Đào Nha (PT)',
+  'TR': 'Thổ Nhĩ Kỳ (TR)',
+  'AT': 'Áo (AT)',
+  'BE': 'Bỉ (BE)',
+  'CZ': 'Séc (CZ)',
+  'DK': 'Đan Mạch (DK)',
+  'FI': 'Phần Lan (FI)',
+  'IE': 'Ireland (IE)',
+  'LU': 'Luxembourg (LU)',
+  'NZ': 'New Zealand (NZ)',
 };
 
 String countryDisplayName(String code) {
   final trimmed = code.trim();
   final upper = trimmed.toUpperCase();
   return countryNames[upper] ?? trimmed;
+}
+
+String countryShortName(String code) {
+  final full = countryDisplayName(code);
+  final parenIdx = full.lastIndexOf(' (');
+  return parenIdx > 0 ? full.substring(0, parenIdx) : full;
 }
 
 const Map<String, (double, double)> _fallbackCoords = {

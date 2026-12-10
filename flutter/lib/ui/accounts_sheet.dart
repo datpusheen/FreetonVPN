@@ -7,6 +7,41 @@ class AccountsSheet extends StatelessWidget {
 
   final AppController controller;
 
+  Future<void> _confirmLogout(BuildContext context) async {
+    final scheme = Theme.of(context).colorScheme;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: const Text('Tài khoản'),
+        content: const Text(
+          'Đang lưu phiên đăng nhập.\n\nBạn có muốn đăng xuất để đổi tài khoản không?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Hủy'),
+          ),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor: scheme.errorContainer,
+              foregroundColor: scheme.onErrorContainer,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            icon: const Icon(Icons.logout_rounded, size: 16),
+            label: const Text('Đăng xuất'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await controller.logout();
+      if (context.mounted && Navigator.canPop(context)) {
+        Navigator.pop(context);
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -65,7 +100,7 @@ class AccountsSheet extends StatelessWidget {
                         Text(
                           controller.isLoggedIn
                               ? (controller.activeAccount ?? 'Đã đăng nhập')
-                              : 'Chưa đăng nhập tài khoản Proton.',
+                              : 'Chưa đăng nhập tài khoản Proton Free.',
                           style: Theme.of(context).textTheme.bodySmall?.copyWith(
                                 color: scheme.onSurfaceVariant,
                               ),
@@ -73,10 +108,7 @@ class AccountsSheet extends StatelessWidget {
                         const SizedBox(height: 10),
                         if (controller.isLoggedIn)
                           OutlinedButton.icon(
-                            onPressed: () {
-                              controller.logout();
-                              if (Navigator.canPop(context)) Navigator.pop(context);
-                            },
+                            onPressed: () => _confirmLogout(context),
                             icon: const Icon(Icons.logout_rounded, size: 16),
                             label: const Text('Đăng xuất'),
                           )
@@ -87,7 +119,7 @@ class AccountsSheet extends StatelessWidget {
                               if (Navigator.canPop(context)) Navigator.pop(context);
                             },
                             icon: const Icon(Icons.login_rounded, size: 16),
-                            label: const Text('Đăng nhập'),
+                            label: const Text('Đăng nhập Proton VPN'),
                           ),
                       ],
                     ),
@@ -110,19 +142,37 @@ class AccountsSheet extends StatelessWidget {
                               color: warp != null ? extra.warpOrange : scheme.onSurfaceVariant,
                             ),
                             const SizedBox(width: 8),
-                            Text(
-                              warp?.displayBrand ?? 'Cloudflare WARP (WireGuard)',
-                              style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                                    fontWeight: FontWeight.w700,
-                                  ),
+                            Expanded(
+                              child: Text(
+                                warp?.displayBrand ?? 'Cloudflare WARP (WireGuard)',
+                                style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                              ),
                             ),
+                            if (warp?.isWarpPlus == true)
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: extra.warpOrange.withValues(alpha: 0.16),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  'PLUS',
+                                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                                        color: extra.warpOrange,
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 10,
+                                      ),
+                                ),
+                              ),
                           ],
                         ),
                         const SizedBox(height: 6),
                         Text(
                           warp == null
-                              ? 'Chưa kích hoạt. Có thể dùng độc lập không cần tài khoản Proton.'
-                              : 'PoP: ${warp.colo ?? "Anycast"} • Ping: ${warp.pingMs?.round() ?? "--"} ms',
+                              ? 'Chưa kích hoạt — tạo nhanh khóa WARP hoặc nạp file wgcf .conf.'
+                              : 'PoP: ${warp.colo ?? "Anycast"}${warp.city != null ? " (${warp.city})" : ""} • Ping: ${warp.pingMs?.round() ?? "--"} ms',
                           style: Theme.of(context).textTheme.bodySmall?.copyWith(
                                 color: scheme.onSurfaceVariant,
                               ),
@@ -131,25 +181,54 @@ class AccountsSheet extends StatelessWidget {
                         if (controller.warpBusy)
                           const LinearProgressIndicator(minHeight: 3)
                         else if (warp == null)
-                          FilledButton.icon(
-                            onPressed: controller.registerWarp,
-                            icon: const Icon(Icons.flash_on_rounded, size: 16),
-                            label: const Text('Kích hoạt tự động'),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: FilledButton.icon(
+                                  onPressed: controller.registerWarp,
+                                  icon: const Icon(Icons.flash_on_rounded, size: 16),
+                                  label: const Text('Kích hoạt tự động'),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              OutlinedButton.icon(
+                                onPressed: controller.importWarpConf,
+                                icon: const Icon(Icons.file_open_rounded, size: 16),
+                                label: const Text('Nhập .conf'),
+                              ),
+                            ],
                           )
                         else
                           Row(
                             children: [
                               FilledButton.tonal(
                                 onPressed: controller.registerWarp,
-                                child: const Text('Tạo khóa mới'),
+                                child: const Text('Tạo mới'),
+                              ),
+                              const SizedBox(width: 8),
+                              OutlinedButton(
+                                onPressed: controller.importWarpConf,
+                                child: const Text('Nhập .conf'),
                               ),
                               const SizedBox(width: 8),
                               OutlinedButton(
                                 onPressed: controller.deleteWarp,
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: scheme.error,
+                                ),
                                 child: const Text('Xóa'),
                               ),
                             ],
                           ),
+                        if (controller.warpNotice != null) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            controller.warpNotice!,
+                            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                  color: scheme.primary,
+                                ),
+                          ),
+                        ],
                       ],
                     ),
                   ),

@@ -59,7 +59,10 @@ class _FreetonAppState extends State<FreetonApp> {
             windowsAccent: ctrl.windowsAccent,
             animationsEnabled: ctrl.animationsEnabled,
           ),
-          home: AppShell(controller: ctrl),
+          home: AppShell(
+            controller: ctrl,
+            enableNativeWindowIntegration: true,
+          ),
         );
       },
     );

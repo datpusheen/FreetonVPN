@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:freeton_flutter/bridge/models.dart';
 import 'package:freeton_flutter/globe/globe_data.dart';
@@ -16,20 +17,52 @@ class ServerDrawerScreen extends StatefulWidget {
 
 class _ServerDrawerScreenState extends State<ServerDrawerScreen> {
   final _searchCtrl = TextEditingController();
+  final _chipScrollCtrl = ScrollController();
   String? _countryFilter;
   ServerSortMode _sortMode = ServerSortMode.best;
 
-  static const _quickPills = <(String, String?)>[
-    ('Tất cả', null),
-    ('Singapore', 'SG'),
-    ('Nhật Bản', 'JP'),
-    ('Hoa Kỳ', 'US'),
-    ('Hà Lan', 'NL'),
-  ];
+  List<(String, String?)> _buildCountryPills(List<ServerNode> servers) {
+    final pills = <(String, String?)>[('Tất cả', null)];
+    if (servers.any((s) => s.isWarp)) {
+      pills.add(('WARP', '__WARP__'));
+    }
+    final stats = <String, ({double bestPing, int count})>{};
+    for (final s in servers) {
+      final code = s.country.trim().toUpperCase();
+      if (code.isEmpty) continue;
+      final ping = (s.pingMs != null && s.pingMs!.isFinite && s.pingMs! >= 0)
+          ? s.pingMs!
+          : 9999.0;
+      final prev = stats[code];
+      if (prev == null) {
+        stats[code] = (bestPing: ping, count: 1);
+      } else {
+        stats[code] = (
+          bestPing: ping < prev.bestPing ? ping : prev.bestPing,
+          count: prev.count + 1,
+        );
+      }
+    }
+    final codes = stats.keys.toList()
+      ..sort((a, b) {
+        final sa = stats[a]!;
+        final sb = stats[b]!;
+        final byPing = sa.bestPing.compareTo(sb.bestPing);
+        if (byPing != 0) return byPing;
+        final byCount = sb.count.compareTo(sa.count);
+        if (byCount != 0) return byCount;
+        return a.compareTo(b);
+      });
+    for (final code in codes) {
+      pills.add((countryShortName(code), code));
+    }
+    return pills;
+  }
 
   @override
   void dispose() {
     _searchCtrl.dispose();
+    _chipScrollCtrl.dispose();
     super.dispose();
   }
 
@@ -42,9 +75,11 @@ class _ServerDrawerScreenState extends State<ServerDrawerScreen> {
       listenable: widget.controller,
       builder: (context, _) {
         final ctrl = widget.controller;
+        final pills = _buildCountryPills(ctrl.servers);
+        final activeFilter = pills.any((p) => p.$2 == _countryFilter) ? _countryFilter : null;
         final list = ctrl.filteredServers(
           query: _searchCtrl.text,
-          countryCode: _countryFilter,
+          countryCode: activeFilter,
           sortMode: _sortMode,
         );
 
@@ -74,31 +109,43 @@ class _ServerDrawerScreenState extends State<ServerDrawerScreen> {
                             ),
                       ),
                     ),
-                    PopupMenuButton<ServerSortMode>(
-                      initialValue: _sortMode,
-                      tooltip: 'Sắp xếp',
-                      onSelected: (mode) => setState(() => _sortMode = mode),
-                      itemBuilder: (_) => ServerSortMode.values
-                          .map((m) => PopupMenuItem(value: m, child: Text(m.label)))
-                          .toList(),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: scheme.surfaceContainerHigh,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.sort_rounded, size: 16, color: scheme.onSurfaceVariant),
-                            const SizedBox(width: 4),
-                            Text(
-                              _sortMode.label,
-                              style: Theme.of(context).textTheme.labelMedium,
+                    MenuAnchor(
+                      builder: (context, menuCtrl, child) {
+                        return FilledButton.tonalIcon(
+                          key: const Key('drawer_sort_button'),
+                          onPressed: () {
+                            if (menuCtrl.isOpen) {
+                              menuCtrl.close();
+                            } else {
+                              menuCtrl.open();
+                            }
+                          },
+                          style: FilledButton.styleFrom(
+                            shape: const StadiumBorder(),
+                            backgroundColor: scheme.surfaceContainerHigh,
+                            foregroundColor: scheme.onSurface,
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            minimumSize: const Size(0, 32),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          icon: Icon(Icons.sort_rounded, size: 16, color: scheme.onSurfaceVariant),
+                          label: Text(
+                            _sortMode.label,
+                            style: Theme.of(context).textTheme.labelMedium,
+                          ),
+                        );
+                      },
+                      menuChildren: ServerSortMode.values
+                          .map(
+                            (m) => MenuItemButton(
+                              onPressed: () => setState(() => _sortMode = m),
+                              leadingIcon: _sortMode == m
+                                  ? Icon(Icons.check_rounded, size: 16, color: scheme.primary)
+                                  : const SizedBox(width: 16),
+                              child: Text(m.label),
                             ),
-                          ],
-                        ),
-                      ),
+                          )
+                          .toList(),
                     ),
                   ],
                 ),
@@ -131,22 +178,46 @@ class _ServerDrawerScreenState extends State<ServerDrawerScreen> {
                 ),
                 const SizedBox(height: 8),
                 SizedBox(
-                  height: 36,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    itemCount: _quickPills.length,
-                    separatorBuilder: (_, _) => const SizedBox(width: 6),
-                    itemBuilder: (context, idx) {
-                      final (label, code) = _quickPills[idx];
-                      final selected = _countryFilter == code;
-                      return FilterChip(
-                        label: Text(label),
-                        selected: selected,
-                        showCheckmark: false,
-                        visualDensity: VisualDensity.compact,
-                        onSelected: (_) => setState(() => _countryFilter = code),
-                      );
+                  height: 38,
+                  child: Listener(
+                    key: const Key('drawer_country_wheel_area'),
+                    onPointerSignal: (event) {
+                      if (event is PointerScrollEvent && _chipScrollCtrl.hasClients) {
+                        final delta = event.scrollDelta.dy != 0
+                            ? event.scrollDelta.dy
+                            : event.scrollDelta.dx;
+                        final maxExtent = _chipScrollCtrl.position.maxScrollExtent;
+                        final target = (_chipScrollCtrl.offset + delta).clamp(0.0, maxExtent);
+                        _chipScrollCtrl.jumpTo(target);
+                      }
                     },
+                    child: ScrollConfiguration(
+                      behavior: ScrollConfiguration.of(context).copyWith(
+                        dragDevices: const {
+                          PointerDeviceKind.touch,
+                          PointerDeviceKind.mouse,
+                          PointerDeviceKind.trackpad,
+                        },
+                        scrollbars: false,
+                      ),
+                      child: ListView.separated(
+                        controller: _chipScrollCtrl,
+                        scrollDirection: Axis.horizontal,
+                        itemCount: pills.length,
+                        separatorBuilder: (_, _) => const SizedBox(width: 6),
+                        itemBuilder: (context, idx) {
+                          final (label, code) = pills[idx];
+                          final selected = activeFilter == code;
+                          return FilterChip(
+                            label: Text(label),
+                            selected: selected,
+                            showCheckmark: false,
+                            visualDensity: VisualDensity.compact,
+                            onSelected: (_) => setState(() => _countryFilter = code),
+                          );
+                        },
+                      ),
+                    ),
                   ),
                 ),
                 const SizedBox(height: 8),

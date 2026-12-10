@@ -1,8 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod captcha;
 mod handlers;
 mod pipe;
 mod protocol;
+mod shell;
+mod tray;
 
 use std::future::Future;
 use std::io;
@@ -71,6 +74,7 @@ async fn main() -> io::Result<()> {
     init_stderr_tracing();
     let state = Arc::new(BridgeState::new_production());
     let (evt_tx, mut evt_rx) = mpsc::unbounded_channel::<BridgeEvent>();
+    state.set_event_tx(evt_tx.clone());
 
     let writer_handle = tokio::spawn(async move {
         let mut stdout = tokio::io::stdout();
@@ -107,6 +111,8 @@ async fn main() -> io::Result<()> {
         }
     }
 
+    state.shutdown_tray();
+    state.clear_event_tx();
     drop(evt_tx);
     let _ = writer_handle.await;
     Ok(())
