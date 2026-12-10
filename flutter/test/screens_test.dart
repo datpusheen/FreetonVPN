@@ -471,4 +471,143 @@ void main() {
     await tester.runAsync(ctrl.disposeController);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('SettingsSheet closes back to home with snackbar when Lưu & Áp dụng succeeds', (tester) async {
+    final t = _ScreenTestTransport();
+    final ctrl = await _seededController(t);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildFreetonTheme(ctrl.themeMode, animationsEnabled: ctrl.animationsEnabled),
+        home: Scaffold(
+          body: Builder(
+            builder: (ctx) => Center(
+              child: FilledButton(
+                onPressed: () => Navigator.of(ctx).push(
+                  MaterialPageRoute<void>(builder: (_) => SettingsSheet(controller: ctrl)),
+                ),
+                child: const Text('OpenSettings'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('OpenSettings'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsScreen), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Lưu & Áp dụng'));
+    await tester.pump();
+    t.emit(const SettingsSavedEvent(clientConfig: ClientConfigModel(), startupEnabled: false));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(SettingsScreen), findsNothing);
+    expect(find.text('OpenSettings'), findsOneWidget);
+    expect(find.text('Đã lưu & áp dụng cài đặt!'), findsOneWidget);
+    expect(ctrl.settingsNotice, isNull);
+
+    await tester.runAsync(ctrl.disposeController);
+  });
+
+  testWidgets('SettingsSheet stays open when save_settings fails or returns warning', (tester) async {
+    final t = _ScreenTestTransport();
+    final ctrl = await _seededController(t);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildFreetonTheme(ctrl.themeMode, animationsEnabled: ctrl.animationsEnabled),
+        home: Scaffold(
+          body: Builder(
+            builder: (ctx) => Center(
+              child: FilledButton(
+                onPressed: () => Navigator.of(ctx).push(
+                  MaterialPageRoute<void>(builder: (_) => SettingsSheet(controller: ctrl)),
+                ),
+                child: const Text('OpenSettings'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('OpenSettings'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Lưu & Áp dụng'));
+    await tester.pump();
+    t.emit(const BridgeErrorEvent(command: 'save_settings', message: 'Port không hợp lệ'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsScreen), findsOneWidget);
+    expect(find.text('Port không hợp lệ'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Lưu & Áp dụng'));
+    await tester.pump();
+    t.emit(
+      const SettingsSavedEvent(
+        clientConfig: ClientConfigModel(),
+        startupEnabled: false,
+        warning: 'Không thể ghi Registry',
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsScreen), findsOneWidget);
+    expect(find.text('Không thể ghi Registry'), findsOneWidget);
+
+    await tester.runAsync(ctrl.disposeController);
+  });
+
+  testWidgets('SettingsSheet DEV MODE toggle saves without closing', (tester) async {
+    final t = _ScreenTestTransport();
+    final ctrl = await _seededController(t);
+    t.emit(
+      const InitStateEvent(
+        isLoggedIn: true,
+        account: 'u@proton.me',
+        uiTheme: FreetonThemeMode.teal,
+        animationsEnabled: false,
+        windowsAccentRgb: null,
+        userLocation: UserLocation(country: 'VN', lat: 21.0, lon: 105.8),
+        servers: [],
+        warp: null,
+        serviceHealth: ServiceHealth(healthy: true),
+        tunnelState: TunnelState(status: TunnelStatus.disconnected),
+        clientConfig: ClientConfigModel(debugMode: true),
+      ),
+    );
+    await tester.pump();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildFreetonTheme(ctrl.themeMode, animationsEnabled: ctrl.animationsEnabled),
+        home: Scaffold(
+          body: Builder(
+            builder: (ctx) => Center(
+              child: FilledButton(
+                onPressed: () => Navigator.of(ctx).push(
+                  MaterialPageRoute<void>(builder: (_) => SettingsSheet(controller: ctrl)),
+                ),
+                child: const Text('OpenSettings'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('OpenSettings'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('DEV MODE'));
+    await tester.pump();
+    t.emit(
+      const SettingsSavedEvent(
+        clientConfig: ClientConfigModel(debugMode: false),
+        startupEnabled: false,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsScreen), findsOneWidget);
+
+    await tester.runAsync(ctrl.disposeController);
+  });
 }

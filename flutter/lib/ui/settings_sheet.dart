@@ -19,6 +19,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late ClientConfigModel _draft;
   late bool _startupDraft;
   bool _startupDirty = false;
+  bool _closeAfterSave = false;
   late final TextEditingController _customUrlCtrl;
   late final TextEditingController _privKeyCtrl;
   late final TextEditingController _dnsCtrl;
@@ -77,6 +78,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (!_startupDirty) {
       _startupDraft = ctrl.startupEnabled;
     }
+    if (_closeAfterSave && !ctrl.settingsSaving) {
+      _closeAfterSave = false;
+      if (!ctrl.settingsNoticeIsError && mounted) {
+        final message = ctrl.settingsNotice ?? 'Đã lưu & áp dụng cài đặt!';
+        final messenger = ScaffoldMessenger.maybeOf(context);
+        ctrl.clearSettingsNotice();
+        if (Navigator.canPop(context)) {
+          Navigator.pop(context);
+        }
+        messenger
+          ?..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(message),
+              behavior: SnackBarBehavior.floating,
+              duration: const Duration(seconds: 2),
+            ),
+          );
+      }
+    }
   }
 
   @override
@@ -123,6 +144,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       customUpdateUrl: _customUrlCtrl.text.trim(),
     );
     _draft = nextCfg;
+    _closeAfterSave = true;
     await widget.controller.saveSettings(
       nextCfg,
       newStartupEnabled: _startupDirty ? _startupDraft : null,
