@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:freeton_flutter/ui/motion.dart';
 import 'package:freeton_flutter/globe/globe_data.dart';
 import 'package:freeton_flutter/state/app_controller.dart';
 import 'package:freeton_flutter/theme/freeton_theme.dart';
@@ -24,7 +25,7 @@ class StatusCard extends StatelessWidget {
     final extra = Theme.of(context).extension<FreetonExtraColors>()!;
     final tunnel = controller.tunnelState;
     final animDur = controller.animationsEnabled
-        ? const Duration(milliseconds: 260)
+        ? FreetonMotion.medium
         : Duration.zero;
 
     final Color cardFill;
@@ -96,6 +97,62 @@ class StatusCard extends StatelessWidget {
     final switchOn = tunnel.isRunning || tunnel.isConnecting;
     final switchBusy = tunnel.isConnecting || tunnel.isDisconnecting;
 
+    final textColumn = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        MotionSwitcher(
+          enabled: controller.animationsEnabled,
+          alignment: Alignment.centerLeft,
+          child: Wrap(
+            key: ValueKey(headline),
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                headline,
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      color: headlineColor,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.2,
+                    ),
+              ),
+              AnimatedContainer(
+                duration: animDur,
+                curve: FreetonMotion.decelerate,
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                decoration: BoxDecoration(
+                  color: badgeBg,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  badgeText,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: badgeFg,
+                        fontWeight: FontWeight.w600,
+                      ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 5),
+        MotionSwitcher(
+          enabled: controller.animationsEnabled,
+          alignment: Alignment.centerLeft,
+          child: Text(
+            subtitle,
+            key: ValueKey(headline),
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: subtitleColor.withValues(alpha: 0.92),
+                  height: 1.3,
+                ),
+          ),
+        ),
+      ],
+    );
+
     return AnimatedContainer(
       duration: animDur,
       curve: Curves.easeOutCubic,
@@ -114,49 +171,14 @@ class StatusCard extends StatelessWidget {
             child: Row(
               children: [
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 4,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Text(
-                            headline,
-                            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                                  color: headlineColor,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: 0.2,
-                                ),
-                          ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: badgeBg,
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Text(
-                              badgeText,
-                              style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                                    color: badgeFg,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 5),
-                      Text(
-                        subtitle,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: subtitleColor.withValues(alpha: 0.92),
-                              height: 1.3,
-                            ),
-                      ),
-                    ],
-                  ),
+                  child: controller.animationsEnabled
+                      ? AnimatedSize(
+                          duration: FreetonMotion.medium,
+                          curve: FreetonMotion.emphasized,
+                          alignment: Alignment.topLeft,
+                          child: textColumn,
+                        )
+                      : textColumn,
                 ),
                 const SizedBox(width: 10),
                 Switch(

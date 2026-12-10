@@ -7,6 +7,7 @@ import 'package:freeton_flutter/bridge/models.dart';
 import 'package:freeton_flutter/state/app_controller.dart';
 import 'package:freeton_flutter/theme/freeton_theme.dart';
 import 'package:freeton_flutter/ui/home_screen.dart';
+import 'package:freeton_flutter/ui/motion.dart';
 
 class _TestTransport implements BridgeTransport {
   final _ctrl = StreamController<BridgeEvent>.broadcast();
@@ -223,5 +224,48 @@ void main() {
     final sw = tester.widget<Switch>(find.byType(Switch));
     expect(sw.onChanged, isNull);
     await tester.runAsync(ctrl.disposeController);
+  });
+
+  testWidgets('with animations on, StatusCard crossfades headline and home parts use motion helpers', (tester) async {
+    final transport = _TestTransport();
+    final ctrl = AppController(transport, enablePolling: false);
+    await ctrl.initialize();
+    transport.emit(
+      const InitStateEvent(
+        isLoggedIn: true,
+        account: 'u@proton.me',
+        uiTheme: FreetonThemeMode.teal,
+        animationsEnabled: true,
+        windowsAccentRgb: null,
+        userLocation: UserLocation(country: 'VN', lat: 21.0, lon: 105.8),
+        servers: [
+          ServerNode(name: 'SG-FREE#1', country: 'SG', city: 'Singapore', load: 25.0, entryIp: '1.2.3.4', pingMs: 32.0),
+        ],
+        warp: null,
+        serviceHealth: ServiceHealth(healthy: true),
+        tunnelState: TunnelState(status: TunnelStatus.disconnected),
+      ),
+    );
+    await tester.pumpWidget(_wrap(HomeScreen(controller: ctrl, onOpenDrawer: () {}), ctrl));
+    await tester.pump();
+    expect(ctrl.animationsEnabled, isTrue);
+
+    // Service banner and selected-server card are wrapped in motion helpers.
+    expect(find.byType(MotionReveal), findsWidgets);
+    expect(find.byType(MotionSwitcher), findsWidgets);
+
+    await tester.tap(find.byType(Switch));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    // Mid-crossfade: old and new headline coexist.
+    expect(find.text('CHƯA BẬT VPN'), findsOneWidget);
+    expect(find.text('ĐANG KẾT NỐI...'), findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('CHƯA BẬT VPN'), findsNothing);
+    expect(find.text('ĐANG KẾT NỐI...'), findsOneWidget);
+
+    await tester.runAsync(ctrl.disposeController);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 }
