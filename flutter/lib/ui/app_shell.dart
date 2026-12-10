@@ -401,62 +401,73 @@ class _AppShellState extends State<AppShell>
                   );
                 },
               ),
-              if (ctrl.lastErrorMessage != null)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 2, 14, 6),
-                  child: Material(
-                    color: scheme.errorContainer,
-                    borderRadius: BorderRadius.circular(14),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                      child: Row(
-                        children: [
-                          Icon(Icons.error_outline_rounded, size: 18, color: scheme.onErrorContainer),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              ctrl.lastErrorMessage!,
-                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                    color: scheme.onErrorContainer,
+              MotionReveal(
+                enabled: ctrl.animationsEnabled,
+                visible: ctrl.lastErrorMessage != null,
+                child: ctrl.lastErrorMessage == null
+                    ? const SizedBox.shrink()
+                    : Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 2, 14, 6),
+                        child: Material(
+                          color: scheme.errorContainer,
+                          borderRadius: BorderRadius.circular(14),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            child: Row(
+                              children: [
+                                Icon(Icons.error_outline_rounded, size: 18, color: scheme.onErrorContainer),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    ctrl.lastErrorMessage!,
+                                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                          color: scheme.onErrorContainer,
+                                        ),
+                                    maxLines: 3,
+                                    overflow: TextOverflow.ellipsis,
                                   ),
-                              maxLines: 3,
-                              overflow: TextOverflow.ellipsis,
+                                ),
+                                if (ctrl.lastErrorCommand == 'start' || ctrl.lastErrorCommand == 'process')
+                                  TextButton(
+                                    onPressed: ctrl.restartBridge,
+                                    style: TextButton.styleFrom(
+                                      foregroundColor: scheme.onErrorContainer,
+                                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                                    ),
+                                    child: const Text('Khởi động lại'),
+                                  ),
+                                IconButton(
+                                  onPressed: ctrl.clearError,
+                                  icon: Icon(Icons.close_rounded, size: 16, color: scheme.onErrorContainer),
+                                  visualDensity: VisualDensity.compact,
+                                  tooltip: 'Đóng thông báo',
+                                ),
+                              ],
                             ),
-                          ),
-                          if (ctrl.lastErrorCommand == 'start' || ctrl.lastErrorCommand == 'process')
-                            TextButton(
-                              onPressed: ctrl.restartBridge,
-                              style: TextButton.styleFrom(
-                                foregroundColor: scheme.onErrorContainer,
-                                padding: const EdgeInsets.symmetric(horizontal: 8),
-                              ),
-                              child: const Text('Khởi động lại'),
-                            ),
-                          IconButton(
-                            onPressed: ctrl.clearError,
-                            icon: Icon(Icons.close_rounded, size: 16, color: scheme.onErrorContainer),
-                            visualDensity: VisualDensity.compact,
-                            tooltip: 'Đóng thông báo',
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              Expanded(
-                child: !ctrl.canEnterHome
-                    ? (widget.loginBuilder != null
-                        ? widget.loginBuilder!(context)
-                        : LoginScreen(controller: ctrl))
-                    : Navigator(
-                        key: _navKey,
-                        onGenerateRoute: (_) => MaterialPageRoute<void>(
-                          builder: (_) => HomeScreen(
-                            controller: ctrl,
-                            onOpenDrawer: _openDrawer,
                           ),
                         ),
                       ),
+              ),
+              Expanded(
+                child: MotionEnter(
+                  key: ValueKey(ctrl.canEnterHome ? 'home' : 'login'),
+                  enabled: ctrl.animationsEnabled,
+                  beginScale: 0.96,
+                  duration: FreetonMotion.long,
+                  child: !ctrl.canEnterHome
+                      ? (widget.loginBuilder != null
+                          ? widget.loginBuilder!(context)
+                          : LoginScreen(controller: ctrl))
+                      : Navigator(
+                          key: _navKey,
+                          onGenerateRoute: (_) => MaterialPageRoute<void>(
+                            builder: (_) => HomeScreen(
+                              controller: ctrl,
+                              onOpenDrawer: _openDrawer,
+                            ),
+                          ),
+                        ),
+                ),
               ),
             ],
           ),

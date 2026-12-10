@@ -10,6 +10,7 @@ import 'package:freeton_flutter/theme/freeton_theme.dart';
 import 'package:freeton_flutter/ui/accounts_sheet.dart';
 import 'package:freeton_flutter/ui/app_shell.dart';
 import 'package:freeton_flutter/ui/login_screen.dart';
+import 'package:freeton_flutter/ui/motion.dart';
 import 'package:freeton_flutter/ui/server_drawer_screen.dart';
 import 'package:freeton_flutter/ui/settings_sheet.dart';
 
@@ -363,6 +364,45 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 600));
     expect(find.byKey(const Key('scan_progress_label')), findsNothing);
+
+    await tester.runAsync(ctrl.disposeController);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('AppShell login to home transition with animations does not throw', (tester) async {
+    final t = _ScreenTestTransport();
+    final ctrl = await _seededController(t, loggedIn: false, animations: true);
+
+    await tester.pumpWidget(_wrap(AppShell(controller: ctrl), ctrl));
+    await tester.pump();
+    expect(find.byType(LoginScreen), findsOneWidget);
+    expect(find.byType(MotionEnter), findsOneWidget);
+
+    for (final logged in [true, false, true]) {
+      t.emit(
+        InitStateEvent(
+          isLoggedIn: logged,
+          account: logged ? 'user@proton.me' : null,
+          uiTheme: FreetonThemeMode.teal,
+          animationsEnabled: true,
+          windowsAccentRgb: null,
+          userLocation: const UserLocation(country: 'VN', lat: 21.0, lon: 105.8),
+          servers: const [
+            ServerNode(name: 'SG-FREE#1', country: 'SG', city: 'Singapore', load: 30, pingMs: 25),
+          ],
+          warp: null,
+          serviceHealth: const ServiceHealth(healthy: true),
+          tunnelState: const TunnelState(status: TunnelStatus.disconnected),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(tester.takeException(), isNull);
+    }
+
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(tester.takeException(), isNull);
+    expect(find.byType(MotionEnter), findsOneWidget);
 
     await tester.runAsync(ctrl.disposeController);
     await tester.pumpWidget(const SizedBox.shrink());
