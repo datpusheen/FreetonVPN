@@ -268,4 +268,45 @@ void main() {
     await tester.runAsync(ctrl.disposeController);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('StatusCard shows connecting reason and Switch cancels connecting', (tester) async {
+    final transport = _TestTransport();
+    final ctrl = AppController(transport, enablePolling: false);
+    await ctrl.initialize();
+    transport.emit(
+      const InitStateEvent(
+        isLoggedIn: true,
+        account: 'u@proton.me',
+        uiTheme: FreetonThemeMode.teal,
+        animationsEnabled: false,
+        windowsAccentRgb: null,
+        userLocation: UserLocation(country: 'VN', lat: 21.0, lon: 105.8),
+        servers: [
+          ServerNode(
+            name: 'Cloudflare WARP (SIN)',
+            country: 'SG',
+            domain: 'engage.cloudflareclient.com',
+            entryIp: '162.159.192.1',
+          ),
+        ],
+        warp: null,
+        serviceHealth: ServiceHealth(healthy: true),
+        tunnelState: TunnelState(
+          status: TunnelStatus.connecting,
+          reason: 'Đang thử lại WARP (lần 2/4 • cổng 500)...',
+        ),
+      ),
+    );
+    await tester.pumpWidget(_wrap(HomeScreen(controller: ctrl, onOpenDrawer: () {}), ctrl));
+    await tester.pump();
+
+    expect(find.text('ĐANG KẾT NỐI...'), findsOneWidget);
+    expect(find.text('Đang thử lại WARP (lần 2/4 • cổng 500)...'), findsOneWidget);
+
+    await tester.tap(find.byType(Switch));
+    await tester.pump();
+    expect(transport.sent.any((c) => c['type'] == 'disconnect'), isTrue);
+
+    await tester.runAsync(ctrl.disposeController);
+  });
 }

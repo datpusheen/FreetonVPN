@@ -417,6 +417,10 @@ class AppController extends ChangeNotifier {
         fetchingWgKey = false;
         importingWgConf = false;
         exportingConf = false;
+        if (event.command == 'save_settings') {
+          settingsNoticeIsError = true;
+          settingsNotice = event.message;
+        }
         if (tunnelState.isConnecting || tunnelState.isDisconnecting) {
           tunnelState = const TunnelState(status: TunnelStatus.disconnected);
         }
@@ -642,8 +646,8 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> toggleVpn() async {
-    if (tunnelState.isConnecting || tunnelState.isDisconnecting) return;
-    if (tunnelState.isRunning) {
+    if (tunnelState.isDisconnecting) return;
+    if (tunnelState.isRunning || tunnelState.isConnecting) {
       await disconnect();
       return;
     }
@@ -724,6 +728,14 @@ class AppController extends ChangeNotifier {
       return true;
     }
     return false;
+  }
+
+  void clearSettingsNotice() {
+    if (settingsNotice != null || settingsNoticeIsError) {
+      settingsNotice = null;
+      settingsNoticeIsError = false;
+      notifyListeners();
+    }
   }
 
   Future<void> saveSettings(

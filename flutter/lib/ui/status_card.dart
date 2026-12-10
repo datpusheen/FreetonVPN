@@ -41,10 +41,13 @@ class StatusCard extends StatelessWidget {
       final srv = controller.selectedServer;
       final srvName = srv?.name ?? 'Proton Server';
       final ip = srv?.entryIp.isNotEmpty == true ? srv!.entryIp : (srv?.domain ?? '');
+      final customReason = tunnel.reason?.trim();
       cardFill = extra.warningContainer;
       headline = 'ĐANG KẾT NỐI...';
       headlineColor = extra.onWarningContainer;
-      subtitle = ip.isEmpty ? srvName : '$srvName • $ip';
+      subtitle = (customReason != null && customReason.isNotEmpty)
+          ? customReason
+          : (ip.isEmpty ? srvName : '$srvName • $ip');
       subtitleColor = extra.onWarningContainer;
       badgeText = '● Đang kết nối';
       badgeBg = Color.lerp(extra.warningContainer, scheme.surface, 0.25)!;
@@ -95,7 +98,7 @@ class StatusCard extends StatelessWidget {
     }
 
     final switchOn = tunnel.isRunning || tunnel.isConnecting;
-    final switchBusy = tunnel.isConnecting || tunnel.isDisconnecting;
+    final switchBusy = tunnel.isDisconnecting;
 
     final textColumn = Column(
       crossAxisAlignment: CrossAxisAlignment.start,

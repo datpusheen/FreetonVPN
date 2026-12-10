@@ -233,4 +233,42 @@ void main() {
     expect(ctrl.activeAccount, isNull);
     await ctrl.disposeController();
   });
+
+  test('toggleVpn sends disconnect while connecting and save_settings error sets settingsNotice', () async {
+    final transport = FakeBridgeTransport();
+    final ctrl = AppController(transport, enablePolling: false);
+    await ctrl.initialize();
+    transport.emit(
+      const InitStateEvent(
+        isLoggedIn: true,
+        account: 'u@proton.me',
+        uiTheme: FreetonThemeMode.teal,
+        animationsEnabled: false,
+        windowsAccentRgb: null,
+        userLocation: UserLocation(country: 'VN', lat: 21.0, lon: 105.8),
+        servers: [ServerNode(name: 'Cloudflare WARP', country: 'SG', domain: 'engage.cloudflareclient.com')],
+        warp: WarpSummary(displayBrand: 'Cloudflare WARP', isWarpPlus: false, accountId: 'w1'),
+        serviceHealth: ServiceHealth(healthy: true),
+        tunnelState: TunnelState(status: TunnelStatus.disconnected),
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    await ctrl.toggleVpn();
+    expect(ctrl.tunnelState.isConnecting, isTrue);
+
+    await ctrl.toggleVpn();
+    expect(transport.sentCommands.any((c) => c['type'] == 'disconnect'), isTrue);
+    expect(ctrl.tunnelState.status, TunnelStatus.disconnecting);
+
+    await ctrl.saveSettings(ctrl.clientConfig);
+    expect(ctrl.settingsSaving, isTrue);
+    transport.emit(const BridgeErrorEvent(command: 'save_settings', message: 'Port không hợp lệ'));
+    await Future<void>.delayed(Duration.zero);
+    expect(ctrl.settingsSaving, isFalse);
+    expect(ctrl.settingsNoticeIsError, isTrue);
+    expect(ctrl.settingsNotice, 'Port không hợp lệ');
+
+    await ctrl.disposeController();
+  });
 }
