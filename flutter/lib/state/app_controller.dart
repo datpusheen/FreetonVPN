@@ -407,21 +407,34 @@ class AppController extends ChangeNotifier {
       case ExitReadyEvent():
         break;
       case BridgeErrorEvent():
+        if (event.command == 'save_settings') {
+          settingsSaving = false;
+          settingsNoticeIsError = true;
+          settingsNotice = event.message;
+          break;
+        }
+        final isTransportError = event.command == null ||
+            event.command == 'process' ||
+            event.command == 'start' ||
+            event.command == 'stdout';
         _scanHideTimer?.cancel();
         isLoggingIn = false;
         isScanning = false;
         scanBannerVisible = false;
         scanProgress = null;
         warpBusy = false;
-        settingsSaving = false;
-        fetchingWgKey = false;
-        importingWgConf = false;
-        exportingConf = false;
-        if (event.command == 'save_settings') {
+        if (isTransportError && settingsSaving) {
+          settingsSaving = false;
           settingsNoticeIsError = true;
           settingsNotice = event.message;
         }
-        if (tunnelState.isConnecting || tunnelState.isDisconnecting) {
+        fetchingWgKey = false;
+        importingWgConf = false;
+        exportingConf = false;
+        if ((isTransportError ||
+                event.command == 'connect' ||
+                event.command == 'disconnect') &&
+            (tunnelState.isConnecting || tunnelState.isDisconnecting)) {
           tunnelState = const TunnelState(status: TunnelStatus.disconnected);
         }
         lastErrorMessage = event.message;

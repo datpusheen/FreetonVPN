@@ -610,4 +610,37 @@ void main() {
 
     await tester.runAsync(ctrl.disposeController);
   });
+
+  testWidgets('SettingsSheet in AppShell ignores connect errors while saving and keeps save error out of top banner', (tester) async {
+    final t = _ScreenTestTransport();
+    final ctrl = await _seededController(t);
+
+    await tester.pumpWidget(_wrap(AppShell(controller: ctrl), ctrl));
+    await tester.pump();
+
+    await tester.tap(find.byTooltip('Cài Đặt Hệ Thống'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsScreen), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Lưu & Áp dụng'));
+    await tester.pump();
+
+    // Unrelated connect error during save must not falsely pop Settings as saved.
+    t.emit(const BridgeErrorEvent(command: 'connect', message: 'WARP thất bại'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsScreen), findsOneWidget);
+    expect(find.text('Đã lưu & áp dụng cài đặt!'), findsNothing);
+
+    // Validation error stays in Settings and does not leak to AppShell top banner.
+    ctrl.clearError();
+    await tester.pump();
+    t.emit(const BridgeErrorEvent(command: 'save_settings', message: 'Port vượt quá 65535'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsScreen), findsOneWidget);
+    expect(find.text('Port vượt quá 65535'), findsOneWidget);
+    expect(find.byTooltip('Đóng thông báo'), findsNothing);
+
+    await tester.runAsync(ctrl.disposeController);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }

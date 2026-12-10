@@ -268,6 +268,24 @@ void main() {
     expect(ctrl.settingsSaving, isFalse);
     expect(ctrl.settingsNoticeIsError, isTrue);
     expect(ctrl.settingsNotice, 'Port không hợp lệ');
+    expect(ctrl.lastErrorMessage, isNull);
+    expect(ctrl.tunnelState.isDisconnecting, isTrue);
+
+    // Unrelated connect error while saving settings must NOT clear settingsSaving.
+    await ctrl.saveSettings(ctrl.clientConfig);
+    expect(ctrl.settingsSaving, isTrue);
+    ctrl.clearSettingsNotice();
+    transport.emit(const BridgeErrorEvent(command: 'connect', message: 'Connect thất bại'));
+    await Future<void>.delayed(Duration.zero);
+    expect(ctrl.settingsSaving, isTrue);
+    expect(ctrl.settingsNoticeIsError, isFalse);
+
+    // Transport/process error while saving settings clears settingsSaving and marks error.
+    transport.emit(const BridgeErrorEvent(command: 'process', message: 'Bridge stopped'));
+    await Future<void>.delayed(Duration.zero);
+    expect(ctrl.settingsSaving, isFalse);
+    expect(ctrl.settingsNoticeIsError, isTrue);
+    expect(ctrl.settingsNotice, 'Bridge stopped');
 
     await ctrl.disposeController();
   });

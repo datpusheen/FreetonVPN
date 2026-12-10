@@ -33,7 +33,7 @@ use freeton_core::wg::{
     ActiveTunnelInfo, ServiceRequest, ServiceResponse, TunnelHealthState, ValidatedTunnelSpec,
 };
 use freeton_core::APP_VERSION;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, watch, Mutex as AsyncMutex};
 use tracing::{debug, warn};
 
 use crate::captcha::solve_challenge_blocking;
@@ -76,8 +76,15 @@ pub struct BridgeState {
     event_tx: StdMutex<Option<mpsc::UnboundedSender<BridgeEvent>>>,
     connect_generation: AtomicU64,
     connect_cancel: StdMutex<Option<(u64, watch::Sender<bool>)>>,
+    tunnel_op_lock: AsyncMutex<()>,
     warp_attempt_timeout: Duration,
     warp_retry_delay: Duration,
+}
+
+pub struct ConnectTicket {
+    gen_id: u64,
+    cancel_rx: watch::Receiver<bool>,
+    superseded: bool,
 }
 
 impl BridgeState {
@@ -102,6 +109,7 @@ impl BridgeState {
             event_tx: StdMutex::new(None),
             connect_generation: AtomicU64::new(1),
             connect_cancel: StdMutex::new(None),
+            tunnel_op_lock: AsyncMutex::new(()),
             warp_attempt_timeout: WARP_CONNECT_ATTEMPT_TIMEOUT,
             warp_retry_delay: WARP_CONNECT_RETRY_DELAY,
         }
@@ -134,6 +142,7 @@ impl BridgeState {
             event_tx: StdMutex::new(None),
             connect_generation: AtomicU64::new(1),
             connect_cancel: StdMutex::new(None),
+            tunnel_op_lock: AsyncMutex::new(()),
             warp_attempt_timeout: WARP_CONNECT_ATTEMPT_TIMEOUT,
             warp_retry_delay: WARP_CONNECT_RETRY_DELAY,
         }
@@ -150,17 +159,33 @@ impl BridgeState {
         self
     }
 
-    fn register_connect_cancel(&self) -> (u64, watch::Receiver<bool>) {
+    fn begin_connect_cancel(&self) -> ConnectTicket {
         let gen_id = self.connect_generation.fetch_add(1, Ordering::Relaxed);
-        let (tx, rx) = watch::channel(false);
+        let (tx, cancel_rx) = watch::channel(false);
         let prev = {
             let mut slot = self.connect_cancel.lock().expect("connect_cancel mutex");
             slot.replace((gen_id, tx))
         };
+        let superseded = prev.is_some();
         if let Some((_, old_tx)) = prev {
             let _ = old_tx.send(true);
         }
-        (gen_id, rx)
+        ConnectTicket {
+            gen_id,
+            cancel_rx,
+            superseded,
+        }
+    }
+
+    pub fn prepare_command(&self, cmd: &BridgeCommand) -> Option<ConnectTicket> {
+        match cmd {
+            BridgeCommand::Connect { .. } => Some(self.begin_connect_cancel()),
+            BridgeCommand::Disconnect | BridgeCommand::ShutdownOnExit => {
+                self.cancel_in_flight_connect();
+                None
+            }
+            _ => None,
+        }
     }
 
     fn clear_connect_cancel(&self, gen_id: u64) {
@@ -314,6 +339,15 @@ pub async fn handle_command(
     cmd: BridgeCommand,
     emit: &mut (dyn FnMut(BridgeEvent) + Send),
 ) {
+    handle_command_with_ticket(state, cmd, None, emit).await;
+}
+
+pub async fn handle_command_with_ticket(
+    state: &BridgeState,
+    cmd: BridgeCommand,
+    ticket: Option<ConnectTicket>,
+    emit: &mut (dyn FnMut(BridgeEvent) + Send),
+) {
     match cmd {
         BridgeCommand::Init => handle_init(state, emit).await,
         BridgeCommand::SrpLogin {
@@ -326,7 +360,7 @@ pub async fn handle_command(
         BridgeCommand::ScanServers { fetch_location } => {
             handle_scan_servers(state, fetch_location, emit).await
         }
-        BridgeCommand::Connect { server } => handle_connect(state, server, emit).await,
+        BridgeCommand::Connect { server } => handle_connect(state, server, ticket, emit).await,
         BridgeCommand::Disconnect => handle_disconnect(state, emit).await,
         BridgeCommand::RefreshStatus => {
             let (health, mut tunnel, _) = query_service_status(state.pipe.as_ref()).await;
@@ -1151,7 +1185,7 @@ async fn handle_warp_connect(
                 return;
             }
             Some(Ok(ServiceResponse::Error { code, message })) => {
-                if code == "CONNECT_CANCELLED" || *cancel_rx.borrow() {
+                if *cancel_rx.borrow() {
                     return;
                 }
                 let retryable = matches!(code.as_str(), "HANDSHAKE_TIMEOUT" | "DNS_FAILED");
@@ -1165,6 +1199,9 @@ async fn handle_warp_connect(
                 return;
             }
             Some(Err(PipeError::Unavailable(err))) => {
+                if *cancel_rx.borrow() {
+                    return;
+                }
                 emit(BridgeEvent::ServiceHealth {
                     healthy: false,
                     error: Some(err.clone()),
@@ -1177,11 +1214,15 @@ async fn handle_warp_connect(
                 return;
             }
             Some(Err(err)) => {
+                if *cancel_rx.borrow() {
+                    return;
+                }
                 if idx + 1 < total {
-                    let _ = state
-                        .pipe
-                        .send_request(&ServiceRequest::Disconnect, PIPE_CONTROL_TIMEOUT)
-                        .await;
+                    let _ = tokio::select! {
+                        biased;
+                        _ = cancel_rx.changed() => return,
+                        _ = state.pipe.send_request(&ServiceRequest::Disconnect, PIPE_CONTROL_TIMEOUT) => {},
+                    };
                     if !sleep_cancelable(state.warp_retry_delay, cancel_rx).await {
                         return;
                     }
@@ -1222,15 +1263,44 @@ async fn handle_warp_connect(
 async fn handle_connect(
     state: &BridgeState,
     server: ServerNode,
+    ticket: Option<ConnectTicket>,
     emit: &mut (dyn FnMut(BridgeEvent) + Send),
 ) {
-    let (gen_id, mut cancel_rx) = state.register_connect_cancel();
+    let ConnectTicket {
+        gen_id,
+        mut cancel_rx,
+        superseded,
+    } = ticket.unwrap_or_else(|| state.begin_connect_cancel());
     let _guard = ConnectCancelGuard { state, gen_id };
+
+    if *cancel_rx.borrow() {
+        return;
+    }
 
     state.sync_tray_for_tunnel(TunnelStatusKind::Connecting);
     emit(BridgeEvent::TunnelState(
         TunnelStatePayload::from_health_state(&TunnelHealthState::Connecting, None),
     ));
+
+    let _op_guard = tokio::select! {
+        biased;
+        _ = cancel_rx.changed() => return,
+        guard = state.tunnel_op_lock.lock() => guard,
+    };
+    if *cancel_rx.borrow() {
+        return;
+    }
+    if superseded {
+        // Pre-cancel any in-flight attempt inside FreetonVPNService so it doesn't stall 20s on mutation_lock.
+        let _ = tokio::select! {
+            biased;
+            _ = cancel_rx.changed() => return,
+            _ = state.pipe.send_request(&ServiceRequest::Disconnect, PIPE_CONTROL_TIMEOUT) => {},
+        };
+        if *cancel_rx.borrow() {
+            return;
+        }
+    }
 
     if is_warp_server(&server) {
         handle_warp_connect(state, server, &mut cancel_rx, emit).await;
@@ -1273,8 +1343,8 @@ async fn handle_connect(
         Ok(ServiceResponse::Status(health_state)) => {
             finish_connect_status(state, health_state, &cancel_rx, emit).await;
         }
-        Ok(ServiceResponse::Error { code, message }) => {
-            if code != "CONNECT_CANCELLED" && !*cancel_rx.borrow() {
+        Ok(ServiceResponse::Error { message, .. }) => {
+            if !*cancel_rx.borrow() {
                 emit_connect_failure(state, message, emit);
             }
         }
@@ -1301,6 +1371,7 @@ async fn handle_connect(
 
 async fn handle_disconnect(state: &BridgeState, emit: &mut (dyn FnMut(BridgeEvent) + Send)) {
     state.cancel_in_flight_connect();
+    let _op_guard = state.tunnel_op_lock.lock().await;
     match state
         .pipe
         .send_request(&ServiceRequest::Disconnect, PIPE_CONTROL_TIMEOUT)
@@ -2309,6 +2380,7 @@ async fn handle_start_tray(state: &BridgeState, emit: &mut (dyn FnMut(BridgeEven
 
 async fn handle_shutdown_on_exit(state: &BridgeState, emit: &mut (dyn FnMut(BridgeEvent) + Send)) {
     state.cancel_in_flight_connect();
+    let _op_guard = state.tunnel_op_lock.lock().await;
     state.shutdown_tray();
     let res = state
         .pipe
@@ -3256,5 +3328,189 @@ mod tests {
         assert!(events
             .iter()
             .any(|e| matches!(e, BridgeEvent::Error { .. })));
+    }
+
+    #[tokio::test]
+    async fn warp_connect_superseded_by_new_connect_disconnects_service_first() {
+        let wp = valid_warp_profile(2408);
+        let store = Arc::new(MemoryStore::default());
+        save_warp_profile(store.as_ref(), &wp).unwrap();
+        let node_a = wp.to_server_node();
+        let node_b = ServerNode {
+            name: "SG-FREE#99".into(),
+            country: "SG".into(),
+            domain: "sg-99.protonvpn.net".into(),
+            entry_ip: "10.9.9.9".into(),
+            x25519_public_key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".into(),
+            ..ServerNode::default()
+        };
+        let pipe = Arc::new(TimedMockPipe::with_timed_responses(vec![
+            // Attempt 1 (WARP) stalls
+            (Duration::from_millis(200), Ok(ServiceResponse::Ok)),
+            // Superseding Connect(B) first sends Disconnect to cancel A in service
+            (Duration::ZERO, Ok(ServiceResponse::Ok)),
+            // Then Connect(B)
+            (Duration::ZERO, Ok(ServiceResponse::Ok)),
+            (
+                Duration::ZERO,
+                Ok(ServiceResponse::Status(TunnelHealthState::Connected(
+                    sample_tunnel(&node_b.name, "10.9.9.9"),
+                ))),
+            ),
+        ]));
+        let state = Arc::new(
+            BridgeState::for_test(
+                store,
+                pipe.clone(),
+                std::env::temp_dir().join("ft_warp_supersede.json"),
+                None,
+                None,
+            )
+            .with_warp_retry_timings(Duration::from_millis(80), Duration::from_millis(10)),
+        );
+        // Seed Proton client config so validate_and_build_conf for node_b succeeds without network.
+        state
+            .store
+            .save_client_config(&ClientConfig {
+                private_key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".into(),
+                ..ClientConfig::default()
+            })
+            .unwrap();
+
+        let cmd_a = BridgeCommand::Connect { server: node_a };
+        let ticket_a = state.prepare_command(&cmd_a);
+        let st_a = Arc::clone(&state);
+        let (tx_a, mut rx_a) = mpsc::unbounded_channel();
+        let task_a = tokio::spawn(async move {
+            handle_command_with_ticket(&st_a, cmd_a, ticket_a, &mut |e| {
+                let _ = tx_a.send(e);
+            })
+            .await;
+        });
+        tokio::time::sleep(Duration::from_millis(15)).await;
+
+        let cmd_b = BridgeCommand::Connect { server: node_b };
+        let ticket_b = state.prepare_command(&cmd_b);
+        let mut events_b = Vec::new();
+        handle_command_with_ticket(&state, cmd_b, ticket_b, &mut |e| events_b.push(e)).await;
+        task_a.await.unwrap();
+
+        let mut events_a = Vec::new();
+        while let Ok(ev) = rx_a.try_recv() {
+            events_a.push(ev);
+        }
+        assert!(!events_a
+            .iter()
+            .any(|e| matches!(e, BridgeEvent::Error { .. })));
+
+        let sent = pipe.sent.lock().unwrap();
+        let disc_idx = sent
+            .iter()
+            .position(|r| matches!(r, ServiceRequest::Disconnect))
+            .expect("Disconnect should be sent before superseding Connect");
+        let b_idx = sent
+            .iter()
+            .position(|r| matches!(r, ServiceRequest::Connect(s) if s.server_name == "SG-FREE#99"))
+            .expect("Connect(B) should be sent");
+        assert!(disc_idx < b_idx);
+        assert!(events_b.iter().any(|e| matches!(
+            e,
+            BridgeEvent::TunnelState(t) if t.status == TunnelStatusKind::Connected
+        )));
+    }
+
+    #[tokio::test]
+    async fn warp_connect_cancelled_while_cleaning_pipe_error_exits_cleanly() {
+        let wp = valid_warp_profile(2408);
+        let store = Arc::new(MemoryStore::default());
+        save_warp_profile(store.as_ref(), &wp).unwrap();
+        let node = wp.to_server_node();
+        let pipe = Arc::new(TimedMockPipe::with_timed_responses(vec![
+            (Duration::ZERO, Err(PipeError::Io("broken pipe".into()))),
+            // Cleanup Disconnect hangs
+            (Duration::from_millis(400), Ok(ServiceResponse::Ok)),
+            // User Disconnect + status
+            (Duration::ZERO, Ok(ServiceResponse::Ok)),
+            (
+                Duration::ZERO,
+                Ok(ServiceResponse::Status(TunnelHealthState::Disconnected)),
+            ),
+        ]));
+        let state = Arc::new(
+            BridgeState::for_test(
+                store,
+                pipe.clone(),
+                std::env::temp_dir().join("ft_warp_pipe_err_cancel.json"),
+                None,
+                None,
+            )
+            .with_warp_retry_timings(Duration::from_millis(80), Duration::from_millis(10)),
+        );
+
+        let cmd = BridgeCommand::Connect { server: node };
+        let ticket = state.prepare_command(&cmd);
+        let st_bg = Arc::clone(&state);
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let start = Instant::now();
+        let connect_task = tokio::spawn(async move {
+            handle_command_with_ticket(&st_bg, cmd, ticket, &mut |e| {
+                let _ = tx.send(e);
+            })
+            .await;
+        });
+
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let disc_cmd = BridgeCommand::Disconnect;
+        let _ = state.prepare_command(&disc_cmd);
+        let mut disc_events = Vec::new();
+        handle_command_with_ticket(&state, disc_cmd, None, &mut |e| disc_events.push(e)).await;
+        connect_task.await.unwrap();
+        assert!(start.elapsed() < Duration::from_millis(250));
+
+        let mut connect_events = Vec::new();
+        while let Ok(ev) = rx.try_recv() {
+            connect_events.push(ev);
+        }
+        assert!(!connect_events
+            .iter()
+            .any(|e| matches!(e, BridgeEvent::Error { .. })));
+    }
+
+    #[tokio::test]
+    async fn warp_connect_service_cancel_without_bridge_cancel_emits_disconnected() {
+        let wp = valid_warp_profile(2408);
+        let store = Arc::new(MemoryStore::default());
+        save_warp_profile(store.as_ref(), &wp).unwrap();
+        let node = wp.to_server_node();
+        let pipe = Arc::new(TimedMockPipe::with_timed_responses(vec![(
+            Duration::ZERO,
+            Ok(ServiceResponse::Error {
+                code: "CONNECT_CANCELLED".into(),
+                message: "Service đã hủy kết nối.".into(),
+            }),
+        )]));
+        let state = BridgeState::for_test(
+            store,
+            pipe,
+            std::env::temp_dir().join("ft_warp_svc_cancel.json"),
+            None,
+            None,
+        )
+        .with_warp_retry_timings(Duration::from_millis(40), Duration::from_millis(10));
+
+        let mut events = Vec::new();
+        handle_command(&state, BridgeCommand::Connect { server: node }, &mut |e| {
+            events.push(e)
+        })
+        .await;
+
+        assert!(events.iter().any(|e| matches!(
+            e,
+            BridgeEvent::Error { command: Some(c), .. } if c == "connect"
+        )));
+        assert!(matches!(
+            events.last(),
+            Some(BridgeEvent::TunnelState(t)) if t.status == TunnelStatusKind::Disconnected
+        ));
     }
 }

@@ -11,7 +11,7 @@ use std::future::Future;
 use std::io;
 use std::sync::Arc;
 
-use handlers::{handle_command, BridgeState};
+use handlers::{handle_command_with_ticket, BridgeState};
 use protocol::{BridgeCommand, BridgeEvent};
 use tokio::io::{AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
@@ -93,10 +93,11 @@ async fn main() -> io::Result<()> {
         }
         match serde_json::from_str::<BridgeCommand>(trimmed) {
             Ok(cmd) => {
+                let ticket = state.prepare_command(&cmd);
                 let st = Arc::clone(&state);
                 let tx = evt_tx.clone();
                 tokio::spawn(async move {
-                    handle_command(&st, cmd, &mut |ev| {
+                    handle_command_with_ticket(&st, cmd, ticket, &mut |ev| {
                         let _ = tx.send(ev);
                     })
                     .await;
