@@ -35,7 +35,12 @@ class _ScreenTestTransport implements BridgeTransport {
   Future<void> dispose() async => _ctrl.close();
 }
 
-Future<AppController> _seededController(_ScreenTestTransport t, {bool loggedIn = true, WarpSummary? warp}) async {
+Future<AppController> _seededController(
+  _ScreenTestTransport t, {
+  bool loggedIn = true,
+  WarpSummary? warp,
+  bool animations = false,
+}) async {
   final ctrl = AppController(t, enablePolling: false);
   await ctrl.initialize();
   t.emit(
@@ -43,7 +48,7 @@ Future<AppController> _seededController(_ScreenTestTransport t, {bool loggedIn =
       isLoggedIn: loggedIn,
       account: loggedIn ? 'user@proton.me' : null,
       uiTheme: FreetonThemeMode.teal,
-      animationsEnabled: false,
+      animationsEnabled: animations,
       windowsAccentRgb: null,
       userLocation: const UserLocation(country: 'VN', lat: 21.0, lon: 105.8),
       servers: const [
@@ -317,5 +322,49 @@ void main() {
     expect(find.byKey(const Key('scan_progress_label')), findsNothing);
 
     await tester.runAsync(ctrl.disposeController);
+  });
+
+  testWidgets('AppShell scan progress bar glides between updates when animations are on', (tester) async {
+    final t = _ScreenTestTransport();
+    final ctrl = await _seededController(t, animations: true);
+
+    await tester.pumpWidget(_wrap(AppShell(controller: ctrl), ctrl));
+    await tester.pump();
+    expect(ctrl.animationsEnabled, isTrue);
+
+    double? barValue() => tester
+        .widget<LinearProgressIndicator>(find.byKey(const Key('scan_progress_bar')))
+        .value;
+
+    t.emit(const ScanProgressEvent(text: '● Đang đo ping: 12/60 máy chủ (20%)...', progress: 0.2));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(barValue(), closeTo(0.2, 0.001));
+
+    t.emit(const ScanProgressEvent(text: '● Đang đo ping: 36/60 máy chủ (60%)...', progress: 0.6));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    final mid = barValue()!;
+    expect(mid, greaterThan(0.2));
+    expect(mid, lessThan(0.6));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(barValue(), closeTo(0.6, 0.001));
+
+    t.emit(
+      const ScanCompleteEvent(
+        servers: [
+          ServerNode(name: 'SG-FREE#1', country: 'SG', city: 'Singapore', load: 30, pingMs: 25),
+        ],
+        userLocation: null,
+        fromCache: false,
+        warning: null,
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.byKey(const Key('scan_progress_label')), findsNothing);
+
+    await tester.runAsync(ctrl.disposeController);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 }

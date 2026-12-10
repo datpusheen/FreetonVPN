@@ -1,5 +1,6 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:freeton_flutter/ui/motion.dart';
 import 'package:freeton_flutter/bridge/models.dart';
 import 'package:freeton_flutter/state/app_controller.dart';
 import 'package:freeton_flutter/theme/freeton_theme.dart';
@@ -628,10 +629,11 @@ class _GameModeScreenState extends State<GameModeScreen> {
                           ],
                         ),
                         const SizedBox(height: 8),
-                        LinearProgressIndicator(
+                        AnimatedProgressBar(
                           value: ctrl.gameProgressTotal > 0
                               ? (ctrl.gameProgressDone / ctrl.gameProgressTotal).clamp(0.08, 1.0)
                               : null,
+                          enabled: ctrl.animationsEnabled,
                           borderRadius: BorderRadius.circular(4),
                         ),
                       ],

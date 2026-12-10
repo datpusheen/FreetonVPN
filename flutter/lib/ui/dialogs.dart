@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:freeton_flutter/ui/motion.dart';
 import 'package:flutter/services.dart';
 import 'package:freeton_flutter/bridge/models.dart';
 import 'package:freeton_flutter/state/app_controller.dart';
@@ -449,8 +450,9 @@ class _UpdateDialog extends StatelessWidget {
                   ),
                   if (downloading) ...[
                     const SizedBox(height: 12),
-                    LinearProgressIndicator(
+                    AnimatedProgressBar(
                       value: controller.updateProgress > 0 ? controller.updateProgress : null,
+                      enabled: controller.animationsEnabled,
                       borderRadius: BorderRadius.circular(4),
                     ),
                     const SizedBox(height: 6),
