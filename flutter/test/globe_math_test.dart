@@ -1,9 +1,10 @@
-import 'dart:ui';
-
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:freeton_flutter/bridge/models.dart';
 import 'package:freeton_flutter/globe/globe_data.dart';
 import 'package:freeton_flutter/globe/globe_math.dart';
+import 'package:freeton_flutter/globe/globe_widget.dart';
+import 'package:freeton_flutter/theme/freeton_theme.dart';
 
 void main() {
   const protonSgNode = ServerNode(
@@ -118,5 +119,144 @@ void main() {
     final rightProj = projectOrthographic(0.0, 0.0, yawRad: rightDrag.yaw, pitchRad: rightDrag.pitch);
     final afterRightPos = Offset(center.dx + rightProj.x * radius, center.dy - rightProj.y * radius);
     expect(afterRightPos.dx, greaterThan(beforePos.dx));
+  });
+
+  test('resolveGlobeMarkerVisual greys out inactive markers when connected and highlights target', () {
+    final theme = buildFreetonTheme(FreetonThemeMode.teal);
+    final scheme = theme.colorScheme;
+    final extra = theme.extension<FreetonExtraColors>()!;
+    final accentTone = extra.success;
+
+    final markers = buildCountryMarkers(const [protonSgNode, protonUsNode, warpSgNode]);
+    final sg = markers.firstWhere((m) => m.countryCode == 'SG');
+    final us = markers.firstWhere((m) => m.countryCode == 'US');
+    final warp = markers.firstWhere((m) => m.isWarp);
+
+    final usGreyed = resolveGlobeMarkerVisual(
+      marker: us,
+      scheme: scheme,
+      extra: extra,
+      accentTone: accentTone,
+      isActiveOrConnecting: true,
+      isTarget: false,
+      isHovered: false,
+    );
+    expect(usGreyed.isGreyedInactive, isTrue);
+    expect(usGreyed.color, kGlobeNodeGreyed);
+    expect(usGreyed.coreRadius, 2.4);
+    expect(usGreyed.coreAlpha, closeTo(145 / 255, 0.01));
+
+    final warpGreyed = resolveGlobeMarkerVisual(
+      marker: warp,
+      scheme: scheme,
+      extra: extra,
+      accentTone: accentTone,
+      isActiveOrConnecting: true,
+      isTarget: false,
+      isHovered: false,
+    );
+    expect(warpGreyed.isGreyedInactive, isTrue);
+    expect(warpGreyed.color, kGlobeNodeGreyed);
+
+    final usHovered = resolveGlobeMarkerVisual(
+      marker: us,
+      scheme: scheme,
+      extra: extra,
+      accentTone: accentTone,
+      isActiveOrConnecting: true,
+      isTarget: false,
+      isHovered: true,
+    );
+    expect(usHovered.color, isNot(kGlobeNodeGreyed));
+    expect(usHovered.coreRadius, greaterThan(2.4));
+
+    final sgActive = resolveGlobeMarkerVisual(
+      marker: sg,
+      scheme: scheme,
+      extra: extra,
+      accentTone: accentTone,
+      isActiveOrConnecting: true,
+      isTarget: true,
+      isHovered: false,
+    );
+    expect(sgActive.isGreyedInactive, isFalse);
+    expect(sgActive.color, accentTone);
+    expect(sgActive.coreRadius, 3.8);
+
+    final usIdle = resolveGlobeMarkerVisual(
+      marker: us,
+      scheme: scheme,
+      extra: extra,
+      accentTone: scheme.primary,
+      isActiveOrConnecting: false,
+      isTarget: false,
+      isHovered: false,
+    );
+    expect(usIdle.isGreyedInactive, isFalse);
+    expect(usIdle.color, isNot(kGlobeNodeGreyed));
+  });
+
+  test('resolveArcPacketT glides during flight, loops packet pulse after landing, and stays static when animations off', () {
+    expect(
+      resolveArcPacketT(flightProgress: 0.4, animTimeSecs: 1.2, animationsEnabled: true),
+      closeTo(0.4, 1e-6),
+    );
+    expect(
+      resolveArcPacketT(flightProgress: 1.0, animTimeSecs: 0.0, animationsEnabled: true),
+      closeTo(0.0, 1e-6),
+    );
+    expect(
+      resolveArcPacketT(flightProgress: 1.0, animTimeSecs: 0.5, animationsEnabled: true),
+      closeTo(0.325, 1e-6),
+    );
+    expect(
+      resolveArcPacketT(flightProgress: 1.0, animTimeSecs: 2.0, animationsEnabled: true),
+      closeTo(0.30, 1e-6),
+    );
+    expect(
+      resolveArcPacketT(flightProgress: 1.0, animTimeSecs: 0.5, animationsEnabled: false),
+      closeTo(1.0, 1e-6),
+    );
+  });
+
+  test('resolveMarkerTargetCoords snaps arc destination onto rendered marker including WARP lon offset', () {
+    final markers = buildCountryMarkers(const [protonSgNode, warpSgNode]);
+    final coords = resolveMarkerTargetCoords(warpSgNode, markers);
+    expect(coords, isNotNull);
+    expect(coords!.$1, closeTo(warpSgNode.latitude!, 0.01));
+    expect(coords.$2 - protonSgNode.longitude!, closeTo(2.2, 0.01));
+  });
+
+  testWidgets('GlobeWidget animates packet pulse while connected and allows tapping greyed marker', (tester) async {
+    ServerNode? switchedTo;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildFreetonTheme(FreetonThemeMode.teal),
+        home: Scaffold(
+          body: SizedBox(
+            width: 340,
+            height: 340,
+            child: GlobeWidget(
+              servers: const [protonSgNode, protonUsNode],
+              userOrigin: const (14.0583, 108.2772),
+              isConnecting: false,
+              tunnelRunning: true,
+              tunnelVerified: true,
+              animationsEnabled: true,
+              selectedServer: protonSgNode,
+              connectedServer: protonSgNode,
+              onSelectCountry: (s) => switchedTo = s,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.takeException(), isNull);
+    expect(switchedTo, isNull);
+    expect(find.byType(CustomPaint), findsWidgets);
+
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 }

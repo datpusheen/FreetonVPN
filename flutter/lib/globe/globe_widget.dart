@@ -7,6 +7,112 @@ import 'package:freeton_flutter/globe/globe_data.dart';
 import 'package:freeton_flutter/globe/globe_math.dart';
 import 'package:freeton_flutter/theme/freeton_theme.dart';
 
+const Color kGlobeNodeGreyed = Color(0xFF64748B);
+
+class GlobeMarkerVisual {
+  const GlobeMarkerVisual({
+    required this.color,
+    required this.haloRadius,
+    required this.coreRadius,
+    required this.haloAlpha,
+    required this.coreAlpha,
+    required this.isGreyedInactive,
+  });
+
+  final Color color;
+  final double haloRadius;
+  final double coreRadius;
+  final double haloAlpha;
+  final double coreAlpha;
+  final bool isGreyedInactive;
+}
+
+GlobeMarkerVisual resolveGlobeMarkerVisual({
+  required GlobeCountryMarker marker,
+  required ColorScheme scheme,
+  required FreetonExtraColors extra,
+  required Color accentTone,
+  required bool isActiveOrConnecting,
+  required bool isTarget,
+  required bool isHovered,
+}) {
+  final isGreyedInactive = isActiveOrConnecting && !isTarget;
+  final Color baseColor;
+  if (marker.isWarp) {
+    if (isGreyedInactive) {
+      baseColor = isHovered
+          ? Color.lerp(kGlobeNodeGreyed, extra.warpOrange, 0.55)!
+          : kGlobeNodeGreyed;
+    } else {
+      baseColor = extra.warpOrange;
+    }
+  } else if (isTarget && isActiveOrConnecting) {
+    baseColor = accentTone;
+  } else if (isGreyedInactive) {
+    baseColor = isHovered
+        ? Color.lerp(kGlobeNodeGreyed, scheme.onSurface, 0.55)!
+        : kGlobeNodeGreyed;
+  } else {
+    baseColor = extra.pingColor(marker.bestPingMs);
+  }
+
+  final (double haloR, double coreR, double haloBaseA, double coreBaseA) =
+      (isGreyedInactive && !isHovered)
+          ? (4.6, 2.4, 22.0, 145.0)
+          : isHovered
+              ? (9.5, 4.4, 72.0, 245.0)
+              : isTarget
+                  ? (8.0, 3.8, 72.0, 245.0)
+                  : (6.0, 2.8, 42.0, 245.0);
+
+  return GlobeMarkerVisual(
+    color: baseColor,
+    haloRadius: haloR,
+    coreRadius: coreR,
+    haloAlpha: haloBaseA / 255.0,
+    coreAlpha: coreBaseA / 255.0,
+    isGreyedInactive: isGreyedInactive,
+  );
+}
+
+double resolveArcPacketT({
+  required double flightProgress,
+  required double animTimeSecs,
+  required bool animationsEnabled,
+}) {
+  if (flightProgress < 1.0) {
+    return flightProgress.clamp(0.0, 1.0);
+  }
+  if (!animationsEnabled) {
+    return 1.0;
+  }
+  final raw = animTimeSecs * 0.65;
+  return (raw - raw.floorToDouble()).clamp(0.0, 1.0);
+}
+
+(double, double)? resolveMarkerTargetCoords(
+  ServerNode? srv,
+  List<GlobeCountryMarker> markers,
+) {
+  if (srv == null) return null;
+  if (srv.isWarp) {
+    final warpMarker = markers.where((m) => m.isWarp).firstOrNull;
+    if (warpMarker != null) return (warpMarker.lat, warpMarker.lon);
+  } else {
+    final cc = srv.country.trim().toUpperCase();
+    final countryMarker =
+        markers.where((m) => !m.isWarp && m.countryCode == cc).firstOrNull;
+    if (countryMarker != null) return (countryMarker.lat, countryMarker.lon);
+  }
+  if (srv.latitude != null &&
+      srv.longitude != null &&
+      srv.latitude!.isFinite &&
+      srv.longitude!.isFinite) {
+    return (srv.latitude!, srv.longitude!);
+  }
+  return fallbackCountryCoords(srv.country);
+}
+
 class GlobeWidget extends StatefulWidget {
   const GlobeWidget({
     super.key,
@@ -45,8 +151,12 @@ class _GlobeWidgetState extends State<GlobeWidget> with SingleTickerProviderStat
   bool _isDragging = false;
   double _flightProgress = 1.0;
   double _landingPulse = 0.0;
+  double _animTimeSecs = 0.0;
+  double _arcAlpha = 0.0;
   (double, double)? _flightTarget;
+  (double, double)? _activeArcTarget;
   String? _lastTargetKey;
+  bool _lastActive = false;
   Ticker? _ticker;
   Duration _lastTick = Duration.zero;
   GlobeCountryMarker? _hovered;
@@ -81,21 +191,21 @@ class _GlobeWidgetState extends State<GlobeWidget> with SingleTickerProviderStat
     }
   }
 
-  (double, double)? _resolveTargetCoords(ServerNode? srv) {
-    if (srv == null) return null;
-    if (srv.latitude != null && srv.longitude != null) {
-      return (srv.latitude!, srv.longitude!);
-    }
-    return fallbackCountryCoords(srv.country);
-  }
-
   void _syncTargetFlight() {
+    final markers = buildCountryMarkers(widget.servers);
     final active = widget.tunnelRunning || widget.isConnecting;
-    final targetSrv = active ? (widget.connectedServer ?? widget.selectedServer) : widget.selectedServer;
-    final coords = _resolveTargetCoords(targetSrv);
+    final targetSrv =
+        active ? (widget.connectedServer ?? widget.selectedServer) : widget.selectedServer;
+    final coords = resolveMarkerTargetCoords(targetSrv, markers);
     final key = targetSrv == null ? null : '${targetSrv.country}:${targetSrv.name}:$active';
-    if (coords != null && key != _lastTargetKey) {
+
+    if (active && coords != null) {
+      _activeArcTarget = coords;
+    }
+
+    if (coords != null && (key != _lastTargetKey || active != _lastActive)) {
       _lastTargetKey = key;
+      _lastActive = active;
       _flightTarget = coords;
       if (widget.animationsEnabled) {
         _flightProgress = 0.0;
@@ -106,6 +216,18 @@ class _GlobeWidgetState extends State<GlobeWidget> with SingleTickerProviderStat
         _pitch = tp;
         _zoom = active ? 1.14 : 1.0;
         _flightProgress = 1.0;
+        _arcAlpha = active ? 1.0 : 0.0;
+        if (!active) _activeArcTarget = null;
+      }
+    } else if (!active && !widget.animationsEnabled) {
+      _lastActive = false;
+      _arcAlpha = 0.0;
+      _activeArcTarget = null;
+      _zoom = 1.0;
+    } else {
+      _lastActive = active;
+      if (!widget.animationsEnabled && active) {
+        _arcAlpha = 1.0;
       }
     }
   }
@@ -117,8 +239,26 @@ class _GlobeWidgetState extends State<GlobeWidget> with SingleTickerProviderStat
     }
     final dt = ((elapsed - _lastTick).inMicroseconds / 1e6).clamp(0.001, 0.05);
     _lastTick = elapsed;
+    _animTimeSecs += dt;
 
     var changed = false;
+    final active = widget.tunnelRunning || widget.isConnecting;
+    final prevAlpha = _arcAlpha;
+    if (active) {
+      _arcAlpha = math.min(1.0, _arcAlpha + dt / 0.22);
+    } else {
+      _arcAlpha = math.max(0.0, _arcAlpha - dt / 0.30);
+      if (_arcAlpha <= 0.0) {
+        _activeArcTarget = null;
+      }
+    }
+    if ((_arcAlpha - prevAlpha).abs() > 1e-4) {
+      changed = true;
+    }
+
+    if (active && widget.animationsEnabled) {
+      changed = true;
+    }
 
     if (!_isDragging) {
       if (_flightTarget != null && _flightProgress < 1.0) {
@@ -127,7 +267,7 @@ class _GlobeWidgetState extends State<GlobeWidget> with SingleTickerProviderStat
         final (ty, tp) = cameraAnglesForLatLon(_flightTarget!.$1, _flightTarget!.$2);
         _yaw = normalizeAngle(_yaw + shortestAngleDelta(_yaw, ty) * math.min(1.0, dt * 6.0));
         _pitch = _pitch + (tp - _pitch) * math.min(1.0, dt * 6.0);
-        final tz = (widget.tunnelRunning || widget.isConnecting) ? 1.14 : 1.0;
+        final tz = active ? 1.14 : 1.0;
         _zoom = _zoom + (tz - _zoom) * ease * math.min(1.0, dt * 6.0);
         if (_flightProgress >= 1.0) {
           _landingPulse = 1.0;
@@ -142,7 +282,7 @@ class _GlobeWidgetState extends State<GlobeWidget> with SingleTickerProviderStat
         changed = true;
       } else {
         _idleSinceInteraction += dt;
-        if (!widget.tunnelRunning && !widget.isConnecting && _idleSinceInteraction > 2.4) {
+        if (!active && _idleSinceInteraction > 2.4) {
           _yaw = normalizeAngle(_yaw + 0.10472 * dt); // ~6 deg/s
           changed = true;
         }
@@ -168,7 +308,10 @@ class _GlobeWidgetState extends State<GlobeWidget> with SingleTickerProviderStat
   Widget build(BuildContext context) {
     final markers = buildCountryMarkers(widget.servers);
     final active = widget.tunnelRunning || widget.isConnecting;
-    final targetCoords = active ? _resolveTargetCoords(widget.connectedServer ?? widget.selectedServer) : null;
+    final targetCoords = active
+        ? (resolveMarkerTargetCoords(widget.connectedServer ?? widget.selectedServer, markers) ??
+            _activeArcTarget)
+        : _activeArcTarget;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -255,7 +398,11 @@ class _GlobeWidgetState extends State<GlobeWidget> with SingleTickerProviderStat
                     isConnecting: widget.isConnecting,
                     arcTarget: targetCoords,
                     arcProgress: _flightProgress,
+                    arcAlpha: _arcAlpha,
                     landingPulse: _landingPulse,
+                    animTimeSecs: _animTimeSecs,
+                    animationsEnabled: widget.animationsEnabled,
+                    hoveredCountryCode: _hovered?.countryCode,
                   ),
                 ),
                 if (_hovered != null && _hoverPos != null)
@@ -309,7 +456,11 @@ class _GlobePainter extends CustomPainter {
     required this.isConnecting,
     required this.arcTarget,
     required this.arcProgress,
+    required this.arcAlpha,
     required this.landingPulse,
+    required this.animTimeSecs,
+    required this.animationsEnabled,
+    required this.hoveredCountryCode,
   });
 
   final ColorScheme scheme;
@@ -328,18 +479,42 @@ class _GlobePainter extends CustomPainter {
   final bool isConnecting;
   final (double, double)? arcTarget;
   final double arcProgress;
+  final double arcAlpha;
   final double landingPulse;
+  final double animTimeSecs;
+  final bool animationsEnabled;
+  final String? hoveredCountryCode;
+
+  ProjectedPoint3 _sampleArcPoint(List<ProjectedPoint3> pts, double t) {
+    final exact = t.clamp(0.0, 1.0) * (pts.length - 1);
+    final i0 = exact.floor();
+    final i1 = math.min(i0 + 1, pts.length - 1);
+    final frac = exact - i0;
+    final a = pts[i0];
+    final b = pts[i1];
+    return ProjectedPoint3(
+      a.x + (b.x - a.x) * frac,
+      a.y + (b.y - a.y) * frac,
+      a.z + (b.z - a.z) * frac,
+    );
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
     final (center, radius) = globeGeometry(size, zoom);
+    final isActiveOrConnecting = tunnelRunning || isConnecting;
+    final accentTone = (isConnecting || (tunnelRunning && !tunnelVerified))
+        ? extra.warning
+        : tunnelVerified
+            ? extra.success
+            : scheme.primary;
 
     // 1. Atmosphere glow + ocean sphere
     canvas.drawCircle(
       center,
       radius + 3.0,
       Paint()
-        ..color = extra.globeHorizon.withValues(alpha: 0.45)
+        ..color = accentTone.withValues(alpha: tunnelVerified ? 0.22 : 0.14)
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8),
     );
     canvas.drawCircle(center, radius, Paint()..color = extra.globeOcean);
@@ -347,7 +522,12 @@ class _GlobePainter extends CustomPainter {
       center,
       radius,
       Paint()
-        ..color = extra.globeRim.withValues(alpha: 0.7)
+        ..color = Color.lerp(
+          extra.globeRim,
+          accentTone,
+          tunnelVerified ? 0.55 : 0.25,
+        )!
+            .withValues(alpha: 0.7)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.2,
     );
@@ -367,15 +547,16 @@ class _GlobePainter extends CustomPainter {
       );
     }
 
-    // 3. Flight / connection arc
-    if (arcTarget != null && (tunnelRunning || isConnecting)) {
-      final pts = slerpArcPoints(userOrigin, arcTarget!);
-      final maxIdx = ((pts.length - 1) * arcProgress.clamp(0.0, 1.0)).round();
+    // 3. Elevated great-circle flight arc + traveling packet pulse
+    if (arcTarget != null && arcAlpha > 0.01) {
+      final pts = slerpArcPoints(userOrigin, arcTarget!, segments: 36, maxLift: 0.28);
+      final visibleCount = ((arcProgress.clamp(0.0, 1.0) * (pts.length - 1)).ceil() + 1)
+          .clamp(2, pts.length);
       final path = Path();
       var started = false;
-      for (var i = 0; i <= maxIdx; i++) {
+      for (var i = 0; i < visibleCount; i++) {
         final rp = rotatePoint(pts[i], yawRad, pitchRad);
-        if (rp.z <= -0.05) {
+        if (rp.z <= -0.14) {
           started = false;
           continue;
         }
@@ -390,11 +571,50 @@ class _GlobePainter extends CustomPainter {
       canvas.drawPath(
         path,
         Paint()
-          ..color = (tunnelVerified ? scheme.primary : extra.warning).withValues(alpha: 0.9)
+          ..color = accentTone.withValues(alpha: arcAlpha * (72.0 / 255.0))
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 2.0
+          ..strokeWidth = 4.5
           ..strokeCap = StrokeCap.round,
       );
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = accentTone.withValues(alpha: arcAlpha * (235.0 / 255.0))
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.8
+          ..strokeCap = StrokeCap.round,
+      );
+
+      final packetT = resolveArcPacketT(
+        flightProgress: arcProgress,
+        animTimeSecs: animTimeSecs,
+        animationsEnabled: animationsEnabled,
+      );
+      if (arcProgress >= 1.0 && animationsEnabled && packetT > 0.05) {
+        final tailRot = rotatePoint(_sampleArcPoint(pts, packetT - 0.04), yawRad, pitchRad);
+        if (tailRot.z > -0.10) {
+          final tailPos = Offset(center.dx + tailRot.x * radius, center.dy - tailRot.y * radius);
+          canvas.drawCircle(
+            tailPos,
+            4.2,
+            Paint()..color = accentTone.withValues(alpha: arcAlpha * (65.0 / 255.0)),
+          );
+        }
+      }
+      final tipRot = rotatePoint(_sampleArcPoint(pts, packetT), yawRad, pitchRad);
+      if (tipRot.z > -0.10) {
+        final tipPos = Offset(center.dx + tipRot.x * radius, center.dy - tipRot.y * radius);
+        canvas.drawCircle(
+          tipPos,
+          6.5,
+          Paint()..color = accentTone.withValues(alpha: arcAlpha * (90.0 / 255.0)),
+        );
+        canvas.drawCircle(
+          tipPos,
+          2.8,
+          Paint()..color = Colors.white.withValues(alpha: arcAlpha * (240.0 / 255.0)),
+        );
+      }
     }
 
     // 4. User origin marker
@@ -404,48 +624,131 @@ class _GlobePainter extends CustomPainter {
       yawRad: yawRad,
       pitchRad: pitchRad,
     );
-    if (originProj.z > 0.04) {
+    if (originProj.z > -0.06) {
+      final depthFade = originProj.z > 0.08 ? 1.0 : 0.5;
       final op = Offset(center.dx + originProj.x * radius, center.dy - originProj.y * radius);
-      canvas.drawCircle(op, 6.5, Paint()..color = extra.originBlue.withValues(alpha: 0.28));
-      canvas.drawCircle(op, 3.6, Paint()..color = extra.originBlue);
-    }
-
-    // 5. Country & WARP markers
-    for (final marker in markers) {
-      final pos = projectMarkerToScreen(
-        marker,
-        size: size,
-        yawRad: yawRad,
-        pitchRad: pitchRad,
-        zoom: zoom,
-      );
-      if (pos == null) continue;
-      final isSelected = marker.isWarp
-          ? (selectedIsWarp || connectedIsWarp)
-          : (marker.countryCode == selectedCountry && !selectedIsWarp) ||
-              (marker.countryCode == connectedCountry && !connectedIsWarp);
-      final color = marker.isWarp ? extra.warpOrange : extra.pingColor(marker.bestPingMs);
-
-      if (isSelected) {
-        final pulseRadius = 7.0 + landingPulse * 10.0;
-        canvas.drawCircle(
-          pos,
-          pulseRadius,
-          Paint()
-            ..color = color.withValues(alpha: 0.30 * (1.0 - landingPulse * 0.5))
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 1.6,
-        );
-      }
-      canvas.drawCircle(pos, isSelected ? 5.2 : 4.0, Paint()..color = color);
       canvas.drawCircle(
-        pos,
-        isSelected ? 5.2 : 4.0,
+        op,
+        8.0,
+        Paint()..color = extra.originBlue.withValues(alpha: (52.0 / 255.0) * depthFade),
+      );
+      canvas.drawCircle(
+        op,
+        3.5,
+        Paint()..color = extra.originBlue.withValues(alpha: (245.0 / 255.0) * depthFade),
+      );
+      canvas.drawCircle(
+        op,
+        1.5,
+        Paint()..color = Colors.white.withValues(alpha: (235.0 / 255.0) * depthFade),
+      );
+      canvas.drawCircle(
+        op,
+        5.8,
         Paint()
-          ..color = scheme.surface
+          ..color = extra.originBlue.withValues(alpha: (210.0 / 255.0) * depthFade)
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.2,
       );
+    }
+
+    // 5. Country & WARP markers (depth-sorted back-to-front; inactive nodes greyed out)
+    final String? targetCode;
+    if (isActiveOrConnecting) {
+      if (connectedIsWarp || (connectedCountry == null && selectedIsWarp)) {
+        targetCode = 'WARP';
+      } else {
+        targetCode = (connectedCountry ?? selectedCountry)?.trim().toUpperCase();
+      }
+    } else {
+      targetCode = selectedIsWarp ? 'WARP' : selectedCountry?.trim().toUpperCase();
+    }
+
+    final projected = <(GlobeCountryMarker marker, Offset pos, double z)>[];
+    for (final marker in markers) {
+      final rot = projectOrthographic(
+        marker.lat,
+        marker.lon,
+        yawRad: yawRad,
+        pitchRad: pitchRad,
+      );
+      if (rot.z <= -0.06) continue;
+      final pos = Offset(center.dx + rot.x * radius, center.dy - rot.y * radius);
+      projected.add((marker, pos, rot.z));
+    }
+    projected.sort((a, b) => a.$3.compareTo(b.$3));
+
+    for (final (marker, pos, z) in projected) {
+      final isHovered = hoveredCountryCode == marker.countryCode;
+      final isTarget = targetCode != null && marker.countryCode == targetCode;
+      final depthFade = z > 0.08 ? 1.0 : 0.45;
+      final visual = resolveGlobeMarkerVisual(
+        marker: marker,
+        scheme: scheme,
+        extra: extra,
+        accentTone: accentTone,
+        isActiveOrConnecting: isActiveOrConnecting,
+        isTarget: isTarget,
+        isHovered: isHovered,
+      );
+
+      canvas.drawCircle(
+        pos,
+        visual.haloRadius,
+        Paint()..color = visual.color.withValues(alpha: visual.haloAlpha * depthFade),
+      );
+      canvas.drawCircle(
+        pos,
+        visual.coreRadius,
+        Paint()..color = visual.color.withValues(alpha: visual.coreAlpha * depthFade),
+      );
+
+      if (isHovered) {
+        canvas.drawCircle(
+          pos,
+          7.5,
+          Paint()
+            ..color = scheme.onSurface
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.3,
+        );
+      } else if (isTarget) {
+        canvas.drawCircle(
+          pos,
+          6.4,
+          Paint()
+            ..color = accentTone
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.2,
+        );
+      }
+
+      if (isTarget && isActiveOrConnecting && animationsEnabled) {
+        if (landingPulse > 0.0) {
+          final expand = 1.0 - landingPulse;
+          final r = 6.0 + expand * 18.0;
+          canvas.drawCircle(
+            pos,
+            r,
+            Paint()
+              ..color = accentTone.withValues(alpha: (landingPulse * 190.0 / 255.0).clamp(0.0, 1.0))
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1.8,
+          );
+        } else {
+          final rawPhase = animTimeSecs * 1.35;
+          final phase = rawPhase - rawPhase.floorToDouble();
+          final r = 6.0 + phase * 11.0;
+          canvas.drawCircle(
+            pos,
+            r,
+            Paint()
+              ..color = accentTone.withValues(alpha: ((1.0 - phase) * 125.0 / 255.0).clamp(0.0, 1.0))
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1.4,
+          );
+        }
+      }
     }
   }
 
