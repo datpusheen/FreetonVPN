@@ -221,7 +221,7 @@ impl TrayRuntime {
 
                 let tray_guid = std::env::current_exe()
                     .map(|p| tray_guid_for_exe_path(&p))
-                    .unwrap_or_else(|_| tray_guid_for_exe_path(Path::new("freeton_flutter.exe")));
+                    .unwrap_or_else(|_| tray_guid_for_exe_path(Path::new("FreetonVPN.exe")));
                 let icon = match build_tray_icon(TrayVisualState::from_u8(
                     desired_clone.load(Ordering::Acquire),
                 )) {

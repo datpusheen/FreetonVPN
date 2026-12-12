@@ -122,17 +122,26 @@ pub fn validate_https_browser_url(raw: &str) -> Result<String, String> {
     Ok(parsed.to_string())
 }
 
+fn resolve_flutter_exe_in_dir(dir: &Path) -> Option<PathBuf> {
+    for name in ["FreetonVPN.exe", "freeton_flutter.exe"] {
+        let candidate = dir.join(name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
 pub fn resolve_flutter_exe_path() -> PathBuf {
     if let Ok(cur) = std::env::current_exe() {
         if let Some(parent) = cur.parent() {
-            let candidate = parent.join("freeton_flutter.exe");
-            if candidate.is_file() {
+            if let Some(candidate) = resolve_flutter_exe_in_dir(parent) {
                 return candidate;
             }
         }
         return cur;
     }
-    PathBuf::from("freeton_flutter.exe")
+    PathBuf::from("FreetonVPN.exe")
 }
 
 pub fn resolve_service_exe_path() -> Option<PathBuf> {
@@ -341,5 +350,27 @@ mod tests {
         assert!(validate_https_browser_url("https://github.com/datpusheen/FreetonVPN").is_ok());
         assert!(validate_https_browser_url("http://example.com").is_err());
         assert!(validate_https_browser_url("file:///C:/Windows/calc.exe").is_err());
+    }
+
+    #[test]
+    fn resolve_flutter_exe_in_dir_prefers_freeton_vpn_then_legacy_name() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("freeton-shell-test-{stamp}"));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        assert_eq!(resolve_flutter_exe_in_dir(&dir), None);
+
+        let legacy = dir.join("freeton_flutter.exe");
+        std::fs::write(&legacy, b"legacy").unwrap();
+        assert_eq!(resolve_flutter_exe_in_dir(&dir).as_deref(), Some(legacy.as_path()));
+
+        let packaged = dir.join("FreetonVPN.exe");
+        std::fs::write(&packaged, b"packaged").unwrap();
+        assert_eq!(resolve_flutter_exe_in_dir(&dir).as_deref(), Some(packaged.as_path()));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

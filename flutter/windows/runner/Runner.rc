@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "com.freeton" "\0"
-            VALUE "FileDescription", "freeton_flutter" "\0"
+            VALUE "CompanyName", "pishun" "\0"
+            VALUE "FileDescription", "Freeton VPN Desktop Client" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "freeton_flutter" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 com.freeton. All rights reserved." "\0"
-            VALUE "OriginalFilename", "freeton_flutter.exe" "\0"
-            VALUE "ProductName", "freeton_flutter" "\0"
+            VALUE "InternalName", "FreetonVPN.exe" "\0"
+            VALUE "LegalCopyright", "Copyright (c) 2026 pishun" "\0"
+            VALUE "OriginalFilename", "FreetonVPN.exe" "\0"
+            VALUE "ProductName", "Freeton VPN" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

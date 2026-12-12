@@ -1550,7 +1550,7 @@ dependencies = [
 
 [[package]]
 name = "freeton-app"
-version = "3.3.0"
+version = "3.4.0"
 dependencies = [
  "eframe",
  "egui",
@@ -1575,7 +1575,7 @@ dependencies = [
 
 [[package]]
 name = "freeton-bridge"
-version = "3.3.0"
+version = "3.4.0"
 dependencies = [
  "freeton-core",
  "rfd",
@@ -1593,7 +1593,7 @@ dependencies = [
 
 [[package]]
 name = "freeton-core"
-version = "3.3.0"
+version = "3.4.0"
 dependencies = [
  "base64 0.23.1",
  "bcrypt",
@@ -1617,7 +1617,7 @@ dependencies = [
 
 [[package]]
 name = "freeton-service"
-version = "3.3.0"
+version = "3.4.0"
 dependencies = [
  "freeton-core",
  "serde_json",

@@ -7,6 +7,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 Set-StrictMode -Version Latest
 
 # Pinned upstream WireGuard dependencies (verified against official WireGuard tags/hashes)
@@ -20,11 +21,14 @@ $WireGuardNtSha256      = 'dceb30a9bc4be48cce0f74160fc88a585a2c2627366e8f846fc66
 
 $GitHubRepoSlug         = 'datpusheen/FreetonVPN'
 
-$repoRoot  = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-$rustRoot  = Join-Path $repoRoot 'rust'
-$buildRoot = Join-Path $rustRoot 'build'
-$assetsBin = Join-Path $rustRoot 'assets\bin'
-$distDir   = Join-Path $repoRoot 'dist'
+$repoRoot          = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+$rustRoot          = Join-Path $repoRoot 'rust'
+$flutterRoot       = Join-Path $repoRoot 'flutter'
+$flutterReleaseDir = Join-Path $flutterRoot 'build\windows\x64\runner\Release'
+$buildRoot         = Join-Path $rustRoot 'build'
+$flutterStageDir   = Join-Path $buildRoot 'flutter-stage'
+$assetsBin         = Join-Path $rustRoot 'assets\bin'
+$distDir           = Join-Path $repoRoot 'dist'
 
 # Ensure Cargo and Go are discoverable on PATH
 $cargoBin = Join-Path $env:USERPROFILE '.cargo\bin'
@@ -86,6 +90,17 @@ function Resolve-AppVersion {
         if ($cargoVersion -ne $coreVersion) {
             throw "Version mismatch: Cargo.toml ($cargoVersion) != freeton-core APP_VERSION ($coreVersion)"
         }
+    }
+
+    $pubspecPath = Join-Path $flutterRoot 'pubspec.yaml'
+    $pubspecContent = Get-Content -LiteralPath $pubspecPath -Raw -Encoding UTF8
+    if ($pubspecContent -match '(?m)^version:\s*([0-9]+\.[0-9]+\.[0-9]+)') {
+        $flutterVersion = $Matches[1].Trim()
+        if ($flutterVersion -ne $coreVersion) {
+            throw "Version mismatch: flutter/pubspec.yaml ($flutterVersion) != freeton-core APP_VERSION ($coreVersion)"
+        }
+    } else {
+        throw "Could not parse version from $pubspecPath"
     }
 
     if ($Version) {
@@ -239,24 +254,120 @@ function Stage-WireGuardNtDll {
     Write-Host "Staged wireguard.dll -> $stagedNt (sha256=$dllHash)" -ForegroundColor Green
 }
 
-function Build-RustWorkspace {
-    Write-Host "`n=== [3/4] Testing & Building Rust Workspace ===" -ForegroundColor Cyan
-    $manifestPath = Join-Path $rustRoot 'Cargo.toml'
-    if (-not $SkipTests) {
-        Invoke-Checked -Exe 'cargo' -Args @('test', '--manifest-path', $manifestPath, '--workspace')
+function Resolve-FlutterBin {
+    $cmd = Get-Command flutter.bat -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    $fallback = 'E:\flutter\bin\flutter.bat'
+    if (Test-Path -LiteralPath $fallback) { return $fallback }
+    throw 'flutter.bat not found on PATH or E:\flutter\bin.'
+}
+
+function Invoke-CargoChecked {
+    param([Parameter(Mandatory = $true)][string[]]$Args)
+
+    $vcvars = 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat'
+    if (-not (Get-Command link.exe -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath $vcvars)) {
+        $argLine = ($Args | ForEach-Object {
+            if ($_ -match '\s') { '"' + $_ + '"' } else { $_ }
+        }) -join ' '
+        Push-Location $repoRoot
+        try {
+            & cmd.exe /c "`"$vcvars`" >nul && cargo $argLine"
+            if ($LASTEXITCODE -ne 0) {
+                throw "Command failed with exit code ${LASTEXITCODE}: cargo $argLine"
+            }
+        } finally {
+            Pop-Location
+        }
     } else {
-        Write-Host 'Skipping cargo test (-SkipTests specified).' -ForegroundColor Yellow
+        Invoke-Checked -Exe 'cargo' -Args $Args
+    }
+}
+
+function Build-DesktopAndService {
+    Write-Host "`n=== [3/4] Testing & Building Service, Bridge, and Flutter App ===" -ForegroundColor Cyan
+    $manifestPath = Join-Path $rustRoot 'Cargo.toml'
+    $flutterBin = Resolve-FlutterBin
+
+    if (-not $SkipTests) {
+        Invoke-CargoChecked -Args @('test', '--manifest-path', $manifestPath, '--workspace')
+        Invoke-Checked -Exe $flutterBin -Args @('analyze', '--no-fatal-infos') -WorkingDirectory $flutterRoot
+        Invoke-Checked -Exe $flutterBin -Args @('test') -WorkingDirectory $flutterRoot
+    } else {
+        Write-Host 'Skipping cargo test / flutter tests (-SkipTests specified).' -ForegroundColor Yellow
     }
 
-    Invoke-Checked -Exe 'cargo' -Args @('build', '--manifest-path', $manifestPath, '--release')
-
-    foreach ($binName in @('FreetonVPN.exe', 'FreetonVPNService.exe')) {
-        $binPath = Join-Path $rustRoot "target\release\$binName"
-        if (-not (Test-Path -LiteralPath $binPath)) {
-            throw "Expected release binary missing: $binPath"
+    # Reset stale CMake cache if a previous build cached the old freeton_flutter target name.
+    $cmakeCache = Join-Path $flutterRoot 'build\windows\x64\CMakeCache.txt'
+    if (Test-Path -LiteralPath $cmakeCache) {
+        $cacheContent = Get-Content -LiteralPath $cmakeCache -Raw -Encoding UTF8
+        if ($cacheContent -match 'TARGET_FILE_DIR:freeton_flutter') {
+            Write-Host 'Cleaning stale CMake cache with legacy freeton_flutter target...' -ForegroundColor Yellow
+            Remove-Item -LiteralPath $cmakeCache -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath (Join-Path $flutterRoot 'build\windows\x64\CMakeFiles') -Recurse -Force -ErrorAction SilentlyContinue
         }
-        Assert-PeMachineAmd64 -FilePath $binPath
-        Write-Host "Built $binPath ($([Math]::Round((Get-Item $binPath).Length / 1MB, 2)) MB)" -ForegroundColor Green
+    }
+
+    Invoke-CargoChecked -Args @('build', '--manifest-path', $manifestPath, '--release', '-p', 'freeton-service', '-p', 'freeton-bridge')
+    Invoke-Checked -Exe $flutterBin -Args @('build', 'windows', '--release') -WorkingDirectory $flutterRoot
+
+    # Stage a pristine installer directory so NSIS packs only fresh release artifacts.
+    if (Test-Path -LiteralPath $flutterStageDir) {
+        Remove-Item -LiteralPath $flutterStageDir -Recurse -Force
+    }
+    New-Item -ItemType Directory -Force -Path $flutterStageDir | Out-Null
+
+    foreach ($rootFile in @('FreetonVPN.exe', 'flutter_windows.dll', 'cnativeapi.dll')) {
+        $srcFile = Join-Path $flutterReleaseDir $rootFile
+        if (-not (Test-Path -LiteralPath $srcFile)) {
+            throw "Expected Flutter release artifact missing: $srcFile"
+        }
+        Copy-Item -LiteralPath $srcFile -Destination (Join-Path $flutterStageDir $rootFile) -Force
+    }
+    $extraDlls = Get-ChildItem -LiteralPath $flutterReleaseDir -Filter '*.dll' -File |
+        Where-Object { $_.Name -notin @('flutter_windows.dll', 'cnativeapi.dll') }
+    foreach ($dll in $extraDlls) {
+        Copy-Item -LiteralPath $dll.FullName -Destination (Join-Path $flutterStageDir $dll.Name) -Force
+    }
+
+    $dataSource = Join-Path $flutterReleaseDir 'data'
+    if (-not (Test-Path -LiteralPath $dataSource)) {
+        throw "Expected Flutter bundle data missing: $dataSource"
+    }
+    Copy-Item -LiteralPath $dataSource -Destination (Join-Path $flutterStageDir 'data') -Recurse -Force
+
+    $bridgeSource = Join-Path $rustRoot 'target\release\freeton-bridge.exe'
+    $bridgeStageDest = Join-Path $flutterStageDir 'freeton-bridge.exe'
+    if (-not (Test-Path -LiteralPath $bridgeSource)) {
+        throw "Expected release binary missing: $bridgeSource"
+    }
+    Copy-Item -LiteralPath $bridgeSource -Destination $bridgeStageDest -Force
+    try {
+        Copy-Item -LiteralPath $bridgeSource -Destination (Join-Path $flutterReleaseDir 'freeton-bridge.exe') -Force
+    } catch {
+        Write-Host "Note: skipped updating running $flutterReleaseDir\freeton-bridge.exe ($($_.Exception.Message))" -ForegroundColor Yellow
+    }
+
+    $servicePath = Join-Path $rustRoot 'target\release\FreetonVPNService.exe'
+    foreach ($pePath in @(
+        (Join-Path $flutterStageDir 'FreetonVPN.exe'),
+        $bridgeStageDest,
+        (Join-Path $flutterStageDir 'flutter_windows.dll'),
+        (Join-Path $flutterStageDir 'cnativeapi.dll'),
+        $servicePath
+    )) {
+        if (-not (Test-Path -LiteralPath $pePath)) {
+            throw "Expected release artifact missing: $pePath"
+        }
+        Assert-PeMachineAmd64 -FilePath $pePath
+        Write-Host "Built $pePath ($([Math]::Round((Get-Item $pePath).Length / 1MB, 2)) MB)" -ForegroundColor Green
+    }
+
+    foreach ($dataItem in @('data\app.so', 'data\flutter_assets')) {
+        $dataPath = Join-Path $flutterStageDir $dataItem
+        if (-not (Test-Path -LiteralPath $dataPath)) {
+            throw "Expected Flutter bundle data missing: $dataPath"
+        }
     }
 }
 
@@ -275,6 +386,7 @@ function Build-InstallerAndManifest {
     Invoke-Checked -Exe $makensis -Args @(
         "/DAPP_VERSION=$AppVersion",
         "/DAPP_VI_VERSION=$viVersion",
+        "/DFLUTTER_RELEASE_DIR=$flutterStageDir",
         $nsiPath
     )
 
@@ -292,20 +404,21 @@ function Build-InstallerAndManifest {
 
     $manifestPath = Join-Path $repoRoot 'version-rust.json'
     $changelog = @(
-        '⚡ Viết lại hoàn toàn bằng Rust gốc (x64) — khởi động tức thì, siêu nhẹ, không cần runtime ngoài',
-        '🛡️ Tích hợp dịch vụ nền FreetonVPNService và WireGuardNT (tunnel.dll + wireguard.dll) — bật/tắt VPN không hỏi UAC',
-        '🔐 Xác thực Proton SRP & OpenPGP thuần Rust, hỗ trợ 2FA và cửa sổ CAPTCHA WebView2 tích hợp',
-        '🔄 Cập nhật tự động kiểm tra SHA-256 nghiêm ngặt trước khi chạy trình cài đặt'
+        '🎨 Giao diện Material 3 mới viết bằng Flutter Desktop — chuyển động mượt, bo tròn đồng bộ và địa cầu 3D tương tác',
+        '⚡ Giữ nguyên lõi Rust (freeton-bridge + FreetonVPNService + WireGuardNT) — bật/tắt VPN, WARP+ và Chế độ Game đầy đủ',
+        '🔄 Tích hợp cài đè trực tiếp qua FreetonVPN-Setup-x64.exe và tự động mở lại app sau khi nâng cấp'
     )
     $mandatory = $false
-    $minSupported = $AppVersion
+    $minSupported = '3.0.0'
     $title = "Freeton VPN Desktop Client v$AppVersion"
 
     if (Test-Path -LiteralPath $manifestPath) {
         try {
             $existing = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            $versionProp = $existing.PSObject.Properties['version']
+            $sameVersion = $versionProp -and ([string]$versionProp.Value -eq $AppVersion)
             $changelogProp = $existing.PSObject.Properties['changelog']
-            if ($changelogProp -and $changelogProp.Value -and @($changelogProp.Value).Count -gt 0) {
+            if ($sameVersion -and $changelogProp -and $changelogProp.Value -and @($changelogProp.Value).Count -gt 0) {
                 $changelog = @($changelogProp.Value)
             }
             $mandatoryProp = $existing.PSObject.Properties['mandatory']
@@ -316,9 +429,8 @@ function Build-InstallerAndManifest {
             if ($minSupportedProp -and $minSupportedProp.Value) {
                 $minSupported = [string]$minSupportedProp.Value
             }
-            $versionProp = $existing.PSObject.Properties['version']
             $titleProp = $existing.PSObject.Properties['title']
-            if ($versionProp -and ([string]$versionProp.Value -eq $AppVersion) -and $titleProp -and $titleProp.Value) {
+            if ($sameVersion -and $titleProp -and $titleProp.Value) {
                 $title = [string]$titleProp.Value
             }
         } catch {
@@ -351,5 +463,5 @@ $effectiveDate = if ($ReleaseDate) { $ReleaseDate.Trim() } else { (Get-Date).ToS
 
 Stage-TunnelDll
 Stage-WireGuardNtDll
-Build-RustWorkspace
+Build-DesktopAndService
 Build-InstallerAndManifest -AppVersion $appVersion -EffectiveDate $effectiveDate

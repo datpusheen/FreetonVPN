@@ -1,18 +1,22 @@
 ; Freeton VPN Windows x64 NSIS Installer Script
-; Builds dist/FreetonVPN-Setup-x64.exe from compiled Rust binaries and staged WireGuard DLLs.
+; Builds dist/FreetonVPN-Setup-x64.exe from compiled Flutter + Rust binaries and staged WireGuard DLLs.
 
 Unicode true
 
 !ifndef APP_VERSION
-  !define APP_VERSION "3.3.0"
+  !define APP_VERSION "3.4.0"
 !endif
 !ifndef APP_VI_VERSION
   !define APP_VI_VERSION "${APP_VERSION}.0"
+!endif
+!ifndef FLUTTER_RELEASE_DIR
+  !define FLUTTER_RELEASE_DIR "..\..\flutter\build\windows\x64\runner\Release"
 !endif
 
 !define APP_NAME "Freeton VPN"
 !define APP_PUBLISHER "pishun"
 !define APP_EXE "FreetonVPN.exe"
+!define BRIDGE_EXE "freeton-bridge.exe"
 !define SERVICE_EXE "FreetonVPNService.exe"
 !define BROKER_SERVICE_NAME "FreetonVPNService"
 !define TUNNEL_SERVICE_NAME "WireGuardTunnel$$FreetonVPN"
@@ -251,9 +255,18 @@ Section "Install" SEC_MAIN
   ${EndIf}
   Call WaitOrKillProcess
 
-  ; 2. Install binaries, staged WireGuard DLLs, and icon into 64-bit install directory.
+  StrCpy $R6 "${BRIDGE_EXE}"
+  ${If} ${Silent}
+    StrCpy $R5 4
+  ${Else}
+    StrCpy $R5 2
+  ${EndIf}
+  Call WaitOrKillProcess
+
+  ; 2. Install Flutter bundle (FreetonVPN.exe, bridge, DLLs, data\), broker service, WireGuard DLLs, and icon.
+  RMDir /r "$INSTDIR\data"
   SetOutPath "$INSTDIR"
-  File "..\..\rust\target\release\${APP_EXE}"
+  File /r "${FLUTTER_RELEASE_DIR}\*.*"
   File "..\..\rust\target\release\${SERVICE_EXE}"
   File "..\..\rust\assets\bin\tunnel.dll"
   File "..\..\rust\assets\bin\wireguard.dll"
@@ -299,9 +312,13 @@ Section "Uninstall"
   SetRegView 64
   SetShellVarContext all
 
-  ; 1. Terminate running GUI process so executables can be removed cleanly.
+  ; 1. Terminate running GUI and bridge processes so executables and DLLs can be removed cleanly.
   StrCpy $R6 "${APP_EXE}"
   StrCpy $R5 0
+  Call un.WaitOrKillProcess
+
+  StrCpy $R6 "${BRIDGE_EXE}"
+  StrCpy $R5 4
   Call un.WaitOrKillProcess
 
   ; 2. Uninstall FreetonVPNService, any active WireGuardTunnel$FreetonVPN, and %ProgramData%\FreetonVPN\tunnels.
@@ -325,13 +342,17 @@ Section "Uninstall"
 
   Call un.WaitServiceProcessesStopped
 
-  ; 3. Remove installed binaries, Start Menu shortcuts, and runtime caches/tunnels.
+  ; 3. Remove installed binaries, Flutter assets/DLLs, Start Menu shortcuts, and runtime caches/tunnels.
   Delete "$INSTDIR\${APP_EXE}"
+  Delete "$INSTDIR\${BRIDGE_EXE}"
   Delete "$INSTDIR\${SERVICE_EXE}"
+  Delete "$INSTDIR\flutter_windows.dll"
+  Delete "$INSTDIR\cnativeapi.dll"
   Delete "$INSTDIR\tunnel.dll"
   Delete "$INSTDIR\wireguard.dll"
   Delete "$INSTDIR\freeton_icon.ico"
   Delete "$INSTDIR\uninstall.exe"
+  RMDir /r "$INSTDIR\data"
   RMDir "$INSTDIR"
 
   Delete "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk"
