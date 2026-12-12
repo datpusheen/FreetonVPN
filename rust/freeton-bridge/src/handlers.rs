@@ -599,6 +599,33 @@ async fn handle_init(state: &BridgeState, emit: &mut (dyn FnMut(BridgeEvent) + S
     }
 }
 
+fn format_login_error_message(err: &ApiError, is_two_factor: bool) -> String {
+    let api_code = err.api_code();
+    let http_status = err.http_status();
+    let raw = err.to_string();
+    let lower = raw.to_ascii_lowercase();
+
+    if is_two_factor {
+        if api_code == Some(8002) || lower.contains("invalid 2fa") || lower.contains("2fa") {
+            return "Mã 2FA không hợp lệ, vui lòng thử lại.".to_owned();
+        }
+        return raw;
+    }
+
+    if api_code == Some(8002)
+        || lower.contains("incorrect login credentials")
+        || lower.contains("wrong password")
+    {
+        return "Sai mật khẩu, vui lòng thử lại.".to_owned();
+    }
+
+    if http_status == Some(429) || api_code == Some(2028) || lower.contains("too many requests") {
+        return "Quá nhiều lần thử đăng nhập (429). Vui lòng đổi mạng hoặc đợi vài phút rồi thử lại.".to_owned();
+    }
+
+    raw
+}
+
 async fn handle_srp_login(
     state: &BridgeState,
     username: String,
@@ -653,7 +680,7 @@ async fn handle_srp_login(
                 }
                 emit(BridgeEvent::LoginError {
                     title: "Xác thực 2FA thất bại".to_owned(),
-                    message: err.to_string(),
+                    message: format_login_error_message(&err, true),
                     detail: format!("{err:?}"),
                 });
             }
@@ -671,7 +698,7 @@ async fn handle_srp_login(
         Err(err) => {
             emit(BridgeEvent::LoginError {
                 title: "Đăng nhập thất bại".to_owned(),
-                message: err.to_string(),
+                message: format_login_error_message(&err, false),
                 detail: format!("{err:?}"),
             });
             return;
@@ -722,7 +749,7 @@ async fn handle_srp_login(
                 Err(err) => {
                     emit(BridgeEvent::LoginError {
                         title: "Đăng nhập thất bại".to_owned(),
-                        message: err.to_string(),
+                        message: format_login_error_message(&err, false),
                         detail: format!("{err:?}"),
                     });
                     return;
@@ -759,7 +786,7 @@ async fn handle_srp_login(
                     Err(err) => {
                         emit(BridgeEvent::LoginError {
                             title: "Xác thực 2FA thất bại".to_owned(),
-                            message: err.to_string(),
+                            message: format_login_error_message(&err, true),
                             detail: format!("{err:?}"),
                         });
                         return;
@@ -2080,7 +2107,7 @@ async fn handle_download_update(
 
     match outcome {
         Ok(UpdateAction::LaunchVerifiedInstaller(path)) => {
-            let launch_res = tokio::task::spawn_blocking(move || launch_elevated(&path, ""))
+            let launch_res = tokio::task::spawn_blocking(move || launch_elevated(&path, "/S"))
                 .await
                 .map_err(|e| e.to_string())
                 .and_then(|r| r);
@@ -2822,8 +2849,42 @@ mod tests {
         )
         .await;
 
-        assert!(events.iter().any(|e| matches!(e, BridgeEvent::LoginError { .. })));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            BridgeEvent::LoginError { message, .. }
+                if message == "Mã 2FA không hợp lệ, vui lòng thử lại."
+        )));
         assert!(state.pending_2fa.lock().unwrap().contains_key("2fa-1"));
+    }
+
+    #[test]
+    fn format_login_error_message_maps_8002_credentials_and_preserves_other_errors() {
+        let wrong_pw = ApiError::Proton {
+            http_status: 422,
+            api_code: 8002,
+            message: "Incorrect login credentials. Please try again.".into(),
+        };
+        assert_eq!(
+            format_login_error_message(&wrong_pw, false),
+            "Sai mật khẩu, vui lòng thử lại."
+        );
+
+        let wrong_2fa = ApiError::Proton {
+            http_status: 422,
+            api_code: 8002,
+            message: "Invalid 2FA code".into(),
+        };
+        assert_eq!(
+            format_login_error_message(&wrong_2fa, true),
+            "Mã 2FA không hợp lệ, vui lòng thử lại."
+        );
+
+        let other = ApiError::Proton {
+            http_status: 500,
+            api_code: 5000,
+            message: "Server error".into(),
+        };
+        assert!(format_login_error_message(&other, false).contains("Server error"));
     }
 
     #[tokio::test]

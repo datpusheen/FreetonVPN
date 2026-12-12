@@ -3959,10 +3959,15 @@ fn emit_login_error(
             "Xác minh Captcha không thành công hoặc đã hết hạn. Vui lòng thử lại.".to_owned();
     } else if err.contains("2FA") || err_lower.contains("2fa") {
         friendly_msg = err.to_owned();
+    } else if err.contains("Code 8002") || err_lower.contains("incorrect login credentials") {
+        friendly_msg = "Sai mật khẩu, vui lòng thử lại.".to_owned();
     }
 
     let short: String = err.chars().take(72).collect();
-    let inline_msg = if err.chars().count() > 72 {
+    let inline_msg = if err.contains("Code 8002") || err_lower.contains("incorrect login credentials")
+    {
+        "Sai mật khẩu, vui lòng thử lại.".to_owned()
+    } else if err.chars().count() > 72 {
         format!("Lỗi: {short}...")
     } else {
         format!("Lỗi: {short}")

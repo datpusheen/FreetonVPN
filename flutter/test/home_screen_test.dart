@@ -72,11 +72,14 @@ void main() {
     await tester.pump();
 
     expect(find.text('CHƯA BẬT VPN'), findsOneWidget);
+    expect(find.text('Sẵn sàng'), findsOneWidget);
+    expect(find.textContaining('●'), findsNothing);
 
     await tester.tap(find.byType(Switch));
     await tester.pump();
     expect(transport.sent.any((c) => c['type'] == 'connect'), isTrue);
     expect(find.text('ĐANG KẾT NỐI...'), findsOneWidget);
+    expect(find.text('Đang kết nối'), findsOneWidget);
 
     transport.emit(
       const TunnelStateEvent(
@@ -99,6 +102,7 @@ void main() {
     await tester.pump();
     expect(find.text('ĐÃ KẾT NỐI'), findsOneWidget);
     expect(find.textContaining('203.0.113.5'), findsOneWidget);
+    expect(find.textContaining('●'), findsNothing);
 
     await tester.tap(find.byType(Switch));
     await tester.pump();

@@ -49,7 +49,7 @@ class StatusCard extends StatelessWidget {
           ? customReason
           : (ip.isEmpty ? srvName : '$srvName • $ip');
       subtitleColor = extra.onWarningContainer;
-      badgeText = '● Đang kết nối';
+      badgeText = 'Đang kết nối';
       badgeBg = Color.lerp(extra.warningContainer, scheme.surface, 0.25)!;
       badgeFg = extra.warning;
     } else if (tunnel.isDisconnecting) {
@@ -58,7 +58,7 @@ class StatusCard extends StatelessWidget {
       headlineColor = extra.onWarningContainer;
       subtitle = 'Đang ngắt WireGuard Tunnel & hoàn trả mạng...';
       subtitleColor = extra.onWarningContainer;
-      badgeText = '● Đang ngắt';
+      badgeText = 'Đang ngắt';
       badgeBg = Color.lerp(extra.warningContainer, scheme.surface, 0.25)!;
       badgeFg = extra.warning;
     } else if (tunnel.isVerified && tunnel.activeTunnel != null) {
@@ -71,7 +71,7 @@ class StatusCard extends StatelessWidget {
           ? 'Exit IP: ${tunnel.livePublicIp} ($countryLabel)\n${info.entryIp}:${info.port} • ${info.address}'
           : 'Mã hóa qua $countryLabel • ${info.entryIp}:${info.port}\nIP Nội bộ: ${info.address}';
       subtitleColor = scheme.onPrimaryContainer;
-      badgeText = '● ${_formatDuration(controller.sessionDuration)}';
+      badgeText = _formatDuration(controller.sessionDuration);
       badgeBg = Color.lerp(scheme.primaryContainer, scheme.surface, 0.25)!;
       badgeFg = scheme.onPrimaryContainer;
     } else if (tunnel.isRunning) {
@@ -83,7 +83,7 @@ class StatusCard extends StatelessWidget {
       headlineColor = extra.onWarningContainer;
       subtitle = '$reason\nBấm công tắc để ngắt hoặc chọn nước khác.';
       subtitleColor = extra.onWarningContainer;
-      badgeText = '● Chưa xác minh';
+      badgeText = 'Chưa xác minh';
       badgeBg = Color.lerp(extra.warningContainer, scheme.surface, 0.25)!;
       badgeFg = extra.warning;
     } else {
@@ -92,7 +92,7 @@ class StatusCard extends StatelessWidget {
       headlineColor = scheme.onSurface;
       subtitle = 'Gạt công tắc hoặc chạm quốc gia trên địa cầu';
       subtitleColor = scheme.onSurfaceVariant;
-      badgeText = '● Sẵn sàng';
+      badgeText = 'Sẵn sàng';
       badgeBg = scheme.surfaceContainerHigh;
       badgeFg = scheme.onSurfaceVariant;
     }
@@ -134,6 +134,7 @@ class StatusCard extends StatelessWidget {
                   style: Theme.of(context).textTheme.labelSmall?.copyWith(
                         color: badgeFg,
                         fontWeight: FontWeight.w600,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                 ),
               ),
