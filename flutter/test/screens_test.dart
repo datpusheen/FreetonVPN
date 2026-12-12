@@ -643,4 +643,46 @@ void main() {
     await tester.runAsync(ctrl.disposeController);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('AppShell reload icon spins smoothly during scan and returns upright on complete', (tester) async {
+    final t = _ScreenTestTransport();
+    final ctrl = await _seededController(t, animations: true);
+
+    await tester.pumpWidget(_wrap(AppShell(controller: ctrl), ctrl));
+    await tester.pump();
+
+    double reloadTurns() {
+      final reloadBtn = find.byTooltip('Quét lại danh sách máy chủ');
+      final rot = find.descendant(of: reloadBtn, matching: find.byType(RotationTransition));
+      return tester.widget<RotationTransition>(rot).turns.value;
+    }
+
+    expect(reloadTurns(), 0.0);
+
+    t.emit(const ScanProgressEvent(text: '● Đang đo ping: 10/60 máy chủ (17%)...', progress: 0.17));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    final midSpin = reloadTurns();
+    expect(midSpin, greaterThan(0.2));
+
+    t.emit(
+      const ScanCompleteEvent(
+        servers: [
+          ServerNode(name: 'SG-FREE#1', country: 'SG', city: 'Singapore', load: 30, pingMs: 25),
+        ],
+        userLocation: null,
+        fromCache: false,
+        warning: null,
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(reloadTurns(), greaterThan(midSpin));
+
+    await tester.pump(const Duration(milliseconds: 1200));
+    expect(reloadTurns(), closeTo(0.0, 1e-6));
+
+    await tester.runAsync(ctrl.disposeController);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }

@@ -318,4 +318,76 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
   });
+
+  group('AnimatedRefreshIcon', () {
+    Widget icon({
+      required bool spinning,
+      bool enabled = true,
+    }) =>
+        _wrap(
+          AnimatedRefreshIcon(
+            spinning: spinning,
+            enabled: enabled,
+            color: Colors.white,
+          ),
+        );
+
+    double turns(WidgetTester tester) => tester
+        .widget<RotationTransition>(
+          find.descendant(
+            of: find.byType(AnimatedRefreshIcon),
+            matching: find.byType(RotationTransition),
+          ),
+        )
+        .turns
+        .value;
+
+    testWidgets('rotates concentrically and settles cleanly back to upright on stop', (tester) async {
+      await tester.pumpWidget(icon(spinning: false));
+      expect(turns(tester), 0.0);
+      expect(
+        find.descendant(of: find.byType(AnimatedRefreshIcon), matching: find.byType(CustomPaint)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: find.byType(AnimatedRefreshIcon), matching: find.byType(Icon)),
+        findsNothing,
+      );
+
+      await tester.pumpWidget(icon(spinning: true));
+      await tester.pump(const Duration(milliseconds: 350));
+      final midSpin = turns(tester);
+      expect(midSpin, greaterThan(0.25));
+      expect(midSpin, lessThan(0.75));
+
+      // Stopping scan completes the turn smoothly clockwise instead of freezing tilted.
+      await tester.pumpWidget(icon(spinning: false));
+      await tester.pump(const Duration(milliseconds: 40));
+      final settling = turns(tester);
+      expect(settling, greaterThan(midSpin));
+
+      await tester.pumpAndSettle();
+      expect(turns(tester), closeTo(0.0, 1e-6));
+    });
+
+    testWidgets('resumes clockwise mid-settle and snaps upright when disabled', (tester) async {
+      await tester.pumpWidget(icon(spinning: true));
+      await tester.pump(const Duration(milliseconds: 350));
+
+      await tester.pumpWidget(icon(spinning: false));
+      await tester.pump(const Duration(milliseconds: 40));
+      final midSettle = turns(tester);
+      expect(midSettle, greaterThan(0.25));
+      expect(midSettle, lessThan(1.0));
+
+      // Restarting scan mid-settle continues forward clockwise without snapping.
+      await tester.pumpWidget(icon(spinning: true));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(turns(tester), greaterThan(midSettle));
+
+      // Turning animations off snaps straight back upright.
+      await tester.pumpWidget(icon(spinning: true, enabled: false));
+      expect(turns(tester), 0.0);
+    });
+  });
 }

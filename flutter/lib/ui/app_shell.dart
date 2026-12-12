@@ -36,10 +36,8 @@ class AppShell extends StatefulWidget {
   State<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends State<AppShell>
-    with SingleTickerProviderStateMixin, WindowListener {
+class _AppShellState extends State<AppShell> with WindowListener {
   final _navKey = GlobalKey<NavigatorState>();
-  late final AnimationController _spinCtrl;
   StreamSubscription<TrayActionKind>? _traySub;
   bool _showingUpdateDialog = false;
   bool _showingErrorDialog = false;
@@ -47,10 +45,6 @@ class _AppShellState extends State<AppShell>
   @override
   void initState() {
     super.initState();
-    _spinCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 900),
-    );
     widget.controller.addListener(_onControllerChanged);
     _traySub = widget.controller.trayActions.listen(_handleTrayAction);
     if (widget.enableNativeWindowIntegration) {
@@ -61,12 +55,6 @@ class _AppShellState extends State<AppShell>
   }
 
   void _onControllerChanged() {
-    if (widget.controller.isScanning && widget.controller.animationsEnabled) {
-      if (!_spinCtrl.isAnimating) _spinCtrl.repeat();
-    } else if (_spinCtrl.isAnimating) {
-      _spinCtrl.stop();
-    }
-
     if (widget.controller.availableUpdate != null &&
         widget.controller.updateDialogOpen &&
         !_showingUpdateDialog) {
@@ -141,7 +129,6 @@ class _AppShellState extends State<AppShell>
     }
     _traySub?.cancel();
     widget.controller.removeListener(_onControllerChanged);
-    _spinCtrl.dispose();
     super.dispose();
   }
 
@@ -282,12 +269,10 @@ class _AppShellState extends State<AppShell>
                         onPressed: ctrl.isScanning ? null : ctrl.scanServers,
                         iconSize: 20,
                         visualDensity: VisualDensity.compact,
-                        icon: RotationTransition(
-                          turns: _spinCtrl,
-                          child: Icon(
-                            Icons.refresh_rounded,
-                            color: ctrl.isScanning ? scheme.primary : scheme.onSurfaceVariant,
-                          ),
+                        icon: AnimatedRefreshIcon(
+                          spinning: ctrl.isScanning,
+                          enabled: ctrl.animationsEnabled,
+                          color: ctrl.isScanning ? scheme.primary : scheme.onSurfaceVariant,
                         ),
                       ),
                       IconButton(

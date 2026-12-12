@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/gestures.dart';
@@ -503,4 +504,182 @@ class FreetonScrollBehavior extends MaterialScrollBehavior {
   @override
   bool shouldNotify(covariant FreetonScrollBehavior oldDelegate) =>
       oldDelegate.animationsEnabled != animationsEnabled;
+}
+
+/// Concentrically painted Material 3 rounded refresh icon that spins smoothly
+/// without font-glyph wobble and finishes its turn back to upright on stop.
+class AnimatedRefreshIcon extends StatefulWidget {
+  const AnimatedRefreshIcon({
+    super.key,
+    required this.spinning,
+    required this.enabled,
+    required this.color,
+    this.size = 20.0,
+  });
+
+  final bool spinning;
+  final bool enabled;
+  final Color color;
+  final double size;
+
+  @override
+  State<AnimatedRefreshIcon> createState() => _AnimatedRefreshIconState();
+}
+
+class _AnimatedRefreshIconState extends State<AnimatedRefreshIcon>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  bool _settling = false;
+  int _settleGen = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 850),
+    );
+    if (widget.spinning && widget.enabled) {
+      _ctrl.repeat();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant AnimatedRefreshIcon oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.spinning != widget.spinning || oldWidget.enabled != widget.enabled) {
+      _syncAnimation();
+    }
+  }
+
+  void _syncAnimation() {
+    if (!widget.enabled) {
+      _settleGen++;
+      _settling = false;
+      _ctrl.stop();
+      _ctrl.value = 0.0;
+      return;
+    }
+    if (widget.spinning) {
+      if (_settling || !_ctrl.isAnimating) {
+        _settleGen++;
+        _settling = false;
+        _ctrl.repeat();
+      }
+      return;
+    }
+    final v = _ctrl.value;
+    if (v <= 1e-3 || v >= 1.0 - 1e-3) {
+      _settleGen++;
+      _settling = false;
+      _ctrl.stop();
+      _ctrl.value = 0.0;
+      return;
+    }
+    if (_settling) return;
+    _settling = true;
+    final gen = ++_settleGen;
+    final remaining = (1.0 - v).clamp(0.0, 1.0);
+    final ms = (remaining * 1400).round().clamp(140, 800);
+    _ctrl
+        .animateTo(
+          1.0,
+          duration: Duration(milliseconds: ms),
+          curve: FreetonMotion.decelerate,
+        )
+        .whenComplete(() {
+          if (mounted && _settleGen == gen && !widget.spinning) {
+            _settling = false;
+            _ctrl.value = 0.0;
+          }
+        });
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return RotationTransition(
+      turns: _ctrl,
+      child: CustomPaint(
+        size: Size.square(widget.size),
+        painter: _RefreshIconPainter(color: widget.color),
+      ),
+    );
+  }
+}
+
+class _RefreshIconPainter extends CustomPainter {
+  const _RefreshIconPainter({required this.color});
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.shortestSide;
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = s * 0.305;
+    final strokeW = s * 0.095;
+
+    const headAngle = -0.22 * math.pi;
+    const gapRad = 0.44 * math.pi;
+    const startAngle = headAngle + gapRad;
+    const sweepAngle = 2 * math.pi - gapRad;
+
+    final arcPaint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeW
+      ..strokeCap = StrokeCap.round
+      ..isAntiAlias = true;
+    canvas.drawArc(
+      Rect.fromCircle(center: center, radius: radius),
+      startAngle,
+      sweepAngle,
+      false,
+      arcPaint,
+    );
+
+    final headPt = Offset(
+      center.dx + radius * math.cos(headAngle),
+      center.dy + radius * math.sin(headAngle),
+    );
+    final rad = Offset(math.cos(headAngle), math.sin(headAngle));
+    final tan = Offset(-math.sin(headAngle), math.cos(headAngle));
+
+    final tip = headPt + tan * (s * 0.14);
+    final outerWing = headPt - tan * (s * 0.03) + rad * (s * 0.145);
+    final innerWing = headPt - tan * (s * 0.03) - rad * (s * 0.145);
+
+    final arrow = Path()
+      ..moveTo(tip.dx, tip.dy)
+      ..lineTo(outerWing.dx, outerWing.dy)
+      ..lineTo(innerWing.dx, innerWing.dy)
+      ..close();
+
+    canvas.drawPath(
+      arrow,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.fill
+        ..isAntiAlias = true,
+    );
+    canvas.drawPath(
+      arrow,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = s * 0.035
+        ..strokeJoin = StrokeJoin.round
+        ..isAntiAlias = true,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _RefreshIconPainter oldDelegate) =>
+      oldDelegate.color != color;
 }
