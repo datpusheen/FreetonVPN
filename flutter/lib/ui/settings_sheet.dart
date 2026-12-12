@@ -3,6 +3,7 @@ import 'package:freeton_flutter/bridge/models.dart';
 import 'package:freeton_flutter/state/app_controller.dart';
 import 'package:freeton_flutter/theme/freeton_theme.dart';
 import 'package:freeton_flutter/ui/dialogs.dart';
+import 'package:freeton_flutter/ui/motion.dart';
 
 typedef SettingsSheet = SettingsScreen;
 
@@ -25,6 +26,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late final TextEditingController _dnsCtrl;
   late final TextEditingController _portCtrl;
   late final TextEditingController _excludedCtrl;
+  late final SmoothScrollController _scrollCtrl;
   WgConfImportedEvent? _handledImport;
   WgKeyFetchedEvent? _handledFetch;
 
@@ -39,6 +41,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _dnsCtrl = TextEditingController(text: _draft.dns);
     _portCtrl = TextEditingController(text: _draft.port);
     _excludedCtrl = TextEditingController(text: _draft.excludedIps);
+    _scrollCtrl = SmoothScrollController(
+      smoothEnabled: () => widget.controller.animationsEnabled,
+    );
     _handledImport = ctrl.lastImportedWgConf;
     _handledFetch = ctrl.lastFetchedWgKey;
     ctrl.addListener(_syncFromController);
@@ -108,6 +113,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _dnsCtrl.dispose();
     _portCtrl.dispose();
     _excludedCtrl.dispose();
+    _scrollCtrl.dispose();
     super.dispose();
   }
 
@@ -248,6 +254,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 const SizedBox(height: 8),
                 Expanded(
                   child: ListView(
+                    controller: _scrollCtrl,
                     children: [
                       if (ctrl.debugMode) ...[
                         _sectionCard(

@@ -16,13 +16,23 @@ class _LoginScreenState extends State<LoginScreen> {
   final _userCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
   final _twoFaCtrl = TextEditingController();
+  late final SmoothScrollController _scrollCtrl;
   bool _obscurePass = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollCtrl = SmoothScrollController(
+      smoothEnabled: () => widget.controller.animationsEnabled,
+    );
+  }
 
   @override
   void dispose() {
     _userCtrl.dispose();
     _passCtrl.dispose();
     _twoFaCtrl.dispose();
+    _scrollCtrl.dispose();
     super.dispose();
   }
 
@@ -41,6 +51,7 @@ class _LoginScreenState extends State<LoginScreen> {
       builder: (context, _) {
         final ctrl = widget.controller;
         return SingleChildScrollView(
+          controller: _scrollCtrl,
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,

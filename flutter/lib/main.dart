@@ -4,6 +4,7 @@ import 'package:freeton_flutter/bridge/bridge_client.dart';
 import 'package:freeton_flutter/state/app_controller.dart';
 import 'package:freeton_flutter/theme/freeton_theme.dart';
 import 'package:freeton_flutter/ui/app_shell.dart';
+import 'package:freeton_flutter/ui/motion.dart';
 import 'package:window_manager/legacy.dart';
 
 Future<void> main() async {
@@ -59,6 +60,7 @@ class _FreetonAppState extends State<FreetonApp> {
             windowsAccent: ctrl.windowsAccent,
             animationsEnabled: ctrl.animationsEnabled,
           ),
+          scrollBehavior: FreetonScrollBehavior(animationsEnabled: ctrl.animationsEnabled),
           home: AppShell(
             controller: ctrl,
             enableNativeWindowIntegration: true,

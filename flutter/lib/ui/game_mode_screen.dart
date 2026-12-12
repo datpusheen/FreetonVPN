@@ -20,13 +20,21 @@ class GameModeScreen extends StatefulWidget {
 
 class _GameModeScreenState extends State<GameModeScreen> {
   final _searchCtrl = TextEditingController();
-  final _regionScrollCtrl = ScrollController();
+  late final SmoothScrollController _regionScrollCtrl;
+  late final SmoothScrollController _gamesScrollCtrl;
+  late final SmoothScrollController _serversScrollCtrl;
+  late final SmoothScrollController _benchScrollCtrl;
   late int _lastStep;
   bool _forward = true;
 
   @override
   void initState() {
     super.initState();
+    bool smooth() => widget.controller.animationsEnabled;
+    _regionScrollCtrl = SmoothScrollController(smoothEnabled: smooth);
+    _gamesScrollCtrl = SmoothScrollController(smoothEnabled: smooth);
+    _serversScrollCtrl = SmoothScrollController(smoothEnabled: smooth);
+    _benchScrollCtrl = SmoothScrollController(smoothEnabled: smooth);
     _searchCtrl.text = widget.controller.gameSearchQuery;
     _lastStep = widget.controller.gameStep;
   }
@@ -35,6 +43,9 @@ class _GameModeScreenState extends State<GameModeScreen> {
   void dispose() {
     _searchCtrl.dispose();
     _regionScrollCtrl.dispose();
+    _gamesScrollCtrl.dispose();
+    _serversScrollCtrl.dispose();
+    _benchScrollCtrl.dispose();
     super.dispose();
   }
 
@@ -230,6 +241,7 @@ class _GameModeScreenState extends State<GameModeScreen> {
         const SizedBox(height: 10),
         Expanded(
           child: ListView(
+            controller: _gamesScrollCtrl,
             children: [
               if (games.isEmpty)
                 Card(
@@ -394,9 +406,7 @@ class _GameModeScreenState extends State<GameModeScreen> {
                 if (event is PointerScrollEvent && _regionScrollCtrl.hasClients) {
                   final delta =
                       event.scrollDelta.dy != 0 ? event.scrollDelta.dy : event.scrollDelta.dx;
-                  final target = (_regionScrollCtrl.offset + delta)
-                      .clamp(0.0, _regionScrollCtrl.position.maxScrollExtent);
-                  _regionScrollCtrl.jumpTo(target);
+                  _regionScrollCtrl.smoothScrollBy(delta);
                 }
               },
               child: ListView.separated(
@@ -421,6 +431,7 @@ class _GameModeScreenState extends State<GameModeScreen> {
         const SizedBox(height: 10),
         Expanded(
           child: ListView.separated(
+            controller: _serversScrollCtrl,
             itemCount: filteredServers.length + 1,
             separatorBuilder: (_, _) => const SizedBox(height: 6),
             itemBuilder: (context, idx) {
@@ -526,6 +537,7 @@ class _GameModeScreenState extends State<GameModeScreen> {
         const SizedBox(height: 10),
         Expanded(
           child: ListView(
+            controller: _benchScrollCtrl,
             children: [
               if (ctrl.pendingGameScanAfterDisconnect)
                 _statusBanner(

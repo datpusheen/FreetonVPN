@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:freeton_flutter/ui/motion.dart';
@@ -175,6 +176,146 @@ void main() {
       await tester.pumpWidget(sw('d', enabled: false));
       expect(find.text('c'), findsNothing);
       expect(find.text('d'), findsOneWidget);
+    });
+  });
+
+  group('SmoothScrollController', () {
+    testWidgets('glides smoothly on mouse wheel when enabled', (tester) async {
+      final ctrl = SmoothScrollController(smoothEnabled: () => true);
+      addTearDown(ctrl.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 240,
+              height: 200,
+              child: ListView.builder(
+                controller: ctrl,
+                itemCount: 40,
+                itemExtent: 50,
+                itemBuilder: (_, i) => Text('Item $i'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final ptr = TestPointer(1, PointerDeviceKind.mouse);
+      await tester.sendEventToBinding(ptr.hover(tester.getCenter(find.byType(ListView))));
+      await tester.sendEventToBinding(ptr.scroll(const Offset(0, 120)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(ctrl.offset, greaterThan(0));
+      expect(ctrl.offset, lessThan(120));
+
+      await tester.pumpAndSettle();
+      expect(ctrl.offset, closeTo(120.0, 0.5));
+    });
+
+    testWidgets('stacks consecutive wheel scrolls and reverses immediately when direction flips', (tester) async {
+      final ctrl = SmoothScrollController(smoothEnabled: () => true);
+      addTearDown(ctrl.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 240,
+              height: 200,
+              child: ListView.builder(
+                controller: ctrl,
+                itemCount: 40,
+                itemExtent: 50,
+                itemBuilder: (_, i) => Text('Item $i'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final ptr = TestPointer(1, PointerDeviceKind.mouse);
+      final center = tester.getCenter(find.byType(ListView));
+      await tester.sendEventToBinding(ptr.hover(center));
+
+      await tester.sendEventToBinding(ptr.scroll(const Offset(0, 100)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 40));
+      await tester.sendEventToBinding(ptr.scroll(const Offset(0, 100)));
+      await tester.pumpAndSettle();
+      expect(ctrl.offset, closeTo(200.0, 0.5));
+
+      await tester.sendEventToBinding(ptr.scroll(const Offset(0, 150)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 40));
+      final mid = ctrl.offset;
+      await tester.sendEventToBinding(ptr.scroll(const Offset(0, -100)));
+      await tester.pumpAndSettle();
+      expect(ctrl.offset, lessThan(mid));
+    });
+
+    testWidgets('jumps immediately on mouse wheel when smoothEnabled is false', (tester) async {
+      final ctrl = SmoothScrollController(smoothEnabled: () => false);
+      addTearDown(ctrl.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 240,
+              height: 200,
+              child: ListView.builder(
+                controller: ctrl,
+                itemCount: 40,
+                itemExtent: 50,
+                itemBuilder: (_, i) => Text('Item $i'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final ptr = TestPointer(1, PointerDeviceKind.mouse);
+      await tester.sendEventToBinding(ptr.hover(tester.getCenter(find.byType(ListView))));
+      await tester.sendEventToBinding(ptr.scroll(const Offset(0, 120)));
+      await tester.pump();
+      expect(ctrl.offset, closeTo(120.0, 0.5));
+    });
+
+    testWidgets('SmoothScroll widget wires SmoothScrollController and disposes cleanly', (tester) async {
+      late SmoothScrollController captured;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 240,
+              height: 200,
+              child: SmoothScroll(
+                enabled: true,
+                builder: (_, ctrl) {
+                  captured = ctrl;
+                  return SingleChildScrollView(
+                    controller: ctrl,
+                    child: const SizedBox(height: 1000),
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final ptr = TestPointer(1, PointerDeviceKind.mouse);
+      await tester.sendEventToBinding(ptr.hover(tester.getCenter(find.byType(SingleChildScrollView))));
+      await tester.sendEventToBinding(ptr.scroll(const Offset(0, 100)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(captured.offset, greaterThan(0));
+      expect(captured.offset, lessThan(100));
+
+      await tester.pumpAndSettle();
+      expect(captured.offset, closeTo(100.0, 0.5));
+      await tester.pumpWidget(const SizedBox.shrink());
     });
   });
 }

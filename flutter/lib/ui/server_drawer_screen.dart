@@ -18,9 +18,21 @@ class ServerDrawerScreen extends StatefulWidget {
 
 class _ServerDrawerScreenState extends State<ServerDrawerScreen> {
   final _searchCtrl = TextEditingController();
-  final _chipScrollCtrl = ScrollController();
+  late final SmoothScrollController _chipScrollCtrl;
+  late final SmoothScrollController _listScrollCtrl;
   String? _countryFilter;
   ServerSortMode _sortMode = ServerSortMode.best;
+
+  @override
+  void initState() {
+    super.initState();
+    _chipScrollCtrl = SmoothScrollController(
+      smoothEnabled: () => widget.controller.animationsEnabled,
+    );
+    _listScrollCtrl = SmoothScrollController(
+      smoothEnabled: () => widget.controller.animationsEnabled,
+    );
+  }
 
   List<(String, String?)> _buildCountryPills(List<ServerNode> servers) {
     final pills = <(String, String?)>[('Tất cả', null)];
@@ -64,6 +76,7 @@ class _ServerDrawerScreenState extends State<ServerDrawerScreen> {
   void dispose() {
     _searchCtrl.dispose();
     _chipScrollCtrl.dispose();
+    _listScrollCtrl.dispose();
     super.dispose();
   }
 
@@ -187,9 +200,7 @@ class _ServerDrawerScreenState extends State<ServerDrawerScreen> {
                         final delta = event.scrollDelta.dy != 0
                             ? event.scrollDelta.dy
                             : event.scrollDelta.dx;
-                        final maxExtent = _chipScrollCtrl.position.maxScrollExtent;
-                        final target = (_chipScrollCtrl.offset + delta).clamp(0.0, maxExtent);
-                        _chipScrollCtrl.jumpTo(target);
+                        _chipScrollCtrl.smoothScrollBy(delta);
                       }
                     },
                     child: ScrollConfiguration(
@@ -238,6 +249,7 @@ class _ServerDrawerScreenState extends State<ServerDrawerScreen> {
                             ),
                           )
                         : ListView.separated(
+                            controller: _listScrollCtrl,
                             itemCount: list.length,
                             separatorBuilder: (_, _) => const SizedBox(height: 6),
                             itemBuilder: (context, idx) {

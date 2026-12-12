@@ -1,5 +1,6 @@
 import 'dart:ui' show lerpDouble;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 /// Shared M3 motion tokens for the Freeton Flutter shell.
@@ -326,4 +327,180 @@ class MotionSwitcher extends StatelessWidget {
       child: child,
     );
   }
+}
+
+bool _alwaysTrue() => true;
+
+/// [ScrollPosition] that interpolates discrete mouse-wheel notches smoothly
+/// instead of jumping in a single frame, stacking same-direction ticks and
+/// reversing immediately on opposite ticks.
+class SmoothScrollPosition extends ScrollPositionWithSingleContext {
+  SmoothScrollPosition({
+    required super.physics,
+    required super.context,
+    super.initialPixels,
+    super.keepScrollOffset,
+    super.oldPosition,
+    super.debugLabel,
+    required this.isSmoothEnabled,
+  });
+
+  final bool Function() isSmoothEnabled;
+  bool _animatingWheel = false;
+  double _wheelTarget = 0.0;
+  int _wheelGen = 0;
+
+  @override
+  void beginActivity(ScrollActivity? newActivity) {
+    if (newActivity is! DrivenScrollActivity) {
+      _animatingWheel = false;
+    }
+    super.beginActivity(newActivity);
+  }
+
+  @override
+  void jumpTo(double value) {
+    _wheelGen++;
+    _animatingWheel = false;
+    super.jumpTo(value);
+  }
+
+  @override
+  void pointerScroll(double delta) {
+    if (delta == 0.0) return;
+    if (!isSmoothEnabled() || !hasPixels || !hasContentDimensions) {
+      _wheelGen++;
+      _animatingWheel = false;
+      super.pointerScroll(delta);
+      return;
+    }
+    if (maxScrollExtent <= minScrollExtent) return;
+
+    if (_animatingWheel && (_wheelTarget - pixels).sign == delta.sign) {
+      _wheelTarget = (_wheelTarget + delta).clamp(minScrollExtent, maxScrollExtent);
+    } else {
+      _wheelTarget = (pixels + delta).clamp(minScrollExtent, maxScrollExtent);
+    }
+    if ((_wheelTarget - pixels).abs() < 0.5) {
+      _animatingWheel = false;
+      return;
+    }
+
+    final gen = ++_wheelGen;
+    _animatingWheel = true;
+    animateTo(
+      _wheelTarget,
+      duration: const Duration(milliseconds: 220),
+      curve: FreetonMotion.decelerate,
+    ).whenComplete(() {
+      if (_wheelGen == gen) {
+        _animatingWheel = false;
+      }
+    });
+  }
+}
+
+/// [ScrollController] using [SmoothScrollPosition] for silky desktop wheel
+/// scrolling while respecting the app's animations toggle.
+class SmoothScrollController extends ScrollController {
+  SmoothScrollController({
+    super.initialScrollOffset,
+    super.keepScrollOffset,
+    super.debugLabel,
+    bool Function()? smoothEnabled,
+  }) : _smoothEnabled = smoothEnabled ?? _alwaysTrue;
+
+  final bool Function() _smoothEnabled;
+
+  @override
+  ScrollPosition createScrollPosition(
+    ScrollPhysics physics,
+    ScrollContext context,
+    ScrollPosition? oldPosition,
+  ) {
+    return SmoothScrollPosition(
+      physics: physics,
+      context: context,
+      initialPixels: initialScrollOffset,
+      keepScrollOffset: keepScrollOffset,
+      oldPosition: oldPosition,
+      debugLabel: debugLabel,
+      isSmoothEnabled: _smoothEnabled,
+    );
+  }
+
+  /// Scrolls smoothly by [delta] logical pixels (for custom horizontal wheel bars).
+  void smoothScrollBy(double delta) {
+    if (hasClients) {
+      position.pointerScroll(delta);
+    }
+  }
+}
+
+/// Convenience wrapper that allocates and disposes a [SmoothScrollController]
+/// for stateless screens and dialogs.
+class SmoothScroll extends StatefulWidget {
+  const SmoothScroll({
+    super.key,
+    required this.enabled,
+    required this.builder,
+  });
+
+  final bool enabled;
+  final Widget Function(BuildContext context, SmoothScrollController controller) builder;
+
+  @override
+  State<SmoothScroll> createState() => _SmoothScrollState();
+}
+
+class _SmoothScrollState extends State<SmoothScroll> {
+  late final SmoothScrollController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = SmoothScrollController(smoothEnabled: () => widget.enabled);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _ctrl);
+}
+
+/// App-wide [ScrollBehavior] enabling desktop pointer drags and M3 stretch
+/// overscroll when animations are enabled.
+class FreetonScrollBehavior extends MaterialScrollBehavior {
+  const FreetonScrollBehavior({required this.animationsEnabled});
+
+  final bool animationsEnabled;
+
+  @override
+  Set<PointerDeviceKind> get dragDevices => const {
+        PointerDeviceKind.touch,
+        PointerDeviceKind.mouse,
+        PointerDeviceKind.trackpad,
+        PointerDeviceKind.stylus,
+      };
+
+  @override
+  Widget buildOverscrollIndicator(
+    BuildContext context,
+    Widget child,
+    ScrollableDetails details,
+  ) {
+    if (!animationsEnabled) return child;
+    return StretchingOverscrollIndicator(
+      axisDirection: details.direction,
+      child: child,
+    );
+  }
+
+  @override
+  bool shouldNotify(covariant FreetonScrollBehavior oldDelegate) =>
+      oldDelegate.animationsEnabled != animationsEnabled;
 }

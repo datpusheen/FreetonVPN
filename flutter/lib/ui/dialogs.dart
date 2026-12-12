@@ -31,8 +31,11 @@ class _AboutFreetonDialog extends StatelessWidget {
           contentPadding: const EdgeInsets.fromLTRB(22, 20, 22, 14),
           content: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 328),
-            child: SingleChildScrollView(
-              child: Column(
+            child: SmoothScroll(
+              enabled: controller.animationsEnabled,
+              builder: (context, scrollCtrl) => SingleChildScrollView(
+                controller: scrollCtrl,
+                child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Image.asset(
@@ -141,6 +144,7 @@ class _AboutFreetonDialog extends StatelessWidget {
                   ],
                 ],
               ),
+            ),
             ),
           ),
           actions: [
@@ -384,8 +388,11 @@ class _UpdateDialog extends StatelessWidget {
           ),
           content: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 336, maxHeight: 360),
-            child: SingleChildScrollView(
-              child: Column(
+            child: SmoothScroll(
+              enabled: controller.animationsEnabled,
+              builder: (context, scrollCtrl) => SingleChildScrollView(
+                controller: scrollCtrl,
+                child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -483,6 +490,7 @@ class _UpdateDialog extends StatelessWidget {
                   ],
                 ],
               ),
+            ),
             ),
           ),
           actions: [
@@ -585,14 +593,18 @@ class _ErrorDetailDialog extends StatelessWidget {
                   color: scheme.surfaceContainer,
                   borderRadius: BorderRadius.circular(12),
                 ),
-                child: SingleChildScrollView(
-                  child: SelectableText(
-                    info.detail,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          fontFamily: 'monospace',
-                          fontSize: 10.5,
-                          color: scheme.onSurfaceVariant,
-                        ),
+                child: SmoothScroll(
+                  enabled: controller.animationsEnabled,
+                  builder: (context, scrollCtrl) => SingleChildScrollView(
+                    controller: scrollCtrl,
+                    child: SelectableText(
+                      info.detail,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            fontFamily: 'monospace',
+                            fontSize: 10.5,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                    ),
                   ),
                 ),
               ),
