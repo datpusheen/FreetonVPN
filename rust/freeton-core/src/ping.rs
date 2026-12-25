@@ -664,6 +664,7 @@ mod tests {
         assert_eq!(progress_steps.last(), Some(&(4, 4)));
     }
 
+    #[cfg(target_os = "windows")]
     #[tokio::test]
     async fn test_win32_icmp_ping_localhost_smoke_and_unreachable_fallback() {
         let mut servers = vec![
