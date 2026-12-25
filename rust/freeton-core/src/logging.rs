@@ -468,19 +468,21 @@ mod tests {
                 Some(OsString::from(r"C:\Users\Alice\AppData\Local")),
                 Some(OsString::from(r"C:\Temp")),
             ),
-            PathBuf::from(r"C:\Users\Alice\AppData\Local\FreetonVPN\logs")
+            PathBuf::from(r"C:\Users\Alice\AppData\Local")
+                .join("FreetonVPN")
+                .join("logs")
         );
         assert_eq!(
             resolve_app_log_dir_from_env(None, Some(OsString::from(r"C:\Temp"))),
-            PathBuf::from(r"C:\Temp\FreetonVPN\logs")
+            PathBuf::from(r"C:\Temp").join("FreetonVPN").join("logs")
         );
         assert_eq!(
             resolve_service_log_dir_from_env(Some(OsString::from(r"D:\ProgramData"))),
-            PathBuf::from(r"D:\ProgramData\FreetonVPN\logs")
+            PathBuf::from(r"D:\ProgramData").join("FreetonVPN").join("logs")
         );
         assert_eq!(
             resolve_service_log_dir_from_env(None),
-            PathBuf::from(r"C:\ProgramData\FreetonVPN\logs")
+            PathBuf::from(r"C:\ProgramData").join("FreetonVPN").join("logs")
         );
     }
 
