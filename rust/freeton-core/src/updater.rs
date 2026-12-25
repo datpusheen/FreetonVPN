@@ -20,6 +20,66 @@ pub const DEFAULT_GITHUB_REPO: &str = "datpusheen/FreetonVPN";
 pub const DEFAULT_RUST_VERSION_JSON_URL: &str =
     "https://raw.githubusercontent.com/datpusheen/FreetonVPN/refs/heads/master/version-rust.json";
 
+/// Dedicated Android release manifest URL (isolated from Windows `version-rust.json`).
+pub const DEFAULT_ANDROID_VERSION_JSON_URL: &str =
+    "https://raw.githubusercontent.com/datpusheen/FreetonVPN/refs/heads/master/version-android.json";
+
+/// Android release manifest matching `version-android.json` (`AndroidReleaseManifest` in data-model.md).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AndroidUpdateManifest {
+    pub version: String,
+    pub version_code: u64,
+    pub release_date: String,
+    pub title: String,
+    #[serde(default)]
+    pub changelog: Vec<String>,
+    pub download_url: String,
+    #[serde(default)]
+    pub file_size_bytes: u64,
+    #[serde(default)]
+    pub sha256: String,
+    #[serde(default)]
+    pub mandatory: bool,
+    #[serde(default)]
+    pub min_supported_version: String,
+}
+
+impl AndroidUpdateManifest {
+    /// Converts to `UpdateInfo`, validating `download_url` is HTTPS (or loopback HTTP for tests).
+    pub fn into_update_info(self) -> Result<UpdateInfo, UpdateError> {
+        if self.version.trim().is_empty() {
+            return Err(UpdateError::InvalidManifest(
+                "Android manifest thiếu version.".to_owned(),
+            ));
+        }
+        let validated_url = validate_download_url(self.download_url.trim())?.to_string();
+        let normalized_sha = self.sha256.trim().to_ascii_lowercase();
+        if !normalized_sha.is_empty() && !is_valid_sha256_hex(&normalized_sha) {
+            return Err(UpdateError::InvalidManifest(
+                "SHA-256 trong Android manifest không hợp lệ (cần đúng 64 ký tự hex).".to_owned(),
+            ));
+        }
+        Ok(UpdateInfo {
+            version: self.version.trim().to_owned(),
+            release_date: self.release_date.trim().to_owned(),
+            title: self.title.trim().to_owned(),
+            changelog: self.changelog,
+            download_url: validated_url,
+            file_size_bytes: self.file_size_bytes,
+            sha256: normalized_sha,
+            mandatory: self.mandatory,
+            min_supported_version: self.min_supported_version.trim().to_owned(),
+        })
+    }
+}
+
+/// Parses and validates `version-android.json` into `UpdateInfo`.
+pub fn parse_android_manifest(raw_json: &str) -> Result<UpdateInfo, UpdateError> {
+    let manifest: AndroidUpdateManifest = serde_json::from_str(raw_json)
+        .map_err(|e| UpdateError::InvalidManifest(format!("Android manifest JSON lỗi: {e}")))?;
+    manifest.into_update_info()
+}
+
 /// Default GitHub REST API origin.
 pub const DEFAULT_GITHUB_API_BASE_URL: &str = "https://api.github.com";
 
@@ -1859,5 +1919,34 @@ Get-FileHash FreetonVPN-Setup-x64.exe\n\
             !formatted.contains("• ▸"),
             "group header must not get extra bullet prefix:\n{formatted}"
         );
+    }
+
+    #[test]
+    fn test_parse_android_manifest_valid_and_fail_closed() {
+        let valid_sha = "a".repeat(64);
+        let raw = format!(
+            r#"{{
+                "version": "3.5.0",
+                "version_code": 2,
+                "release_date": "2026-12-26",
+                "title": "Freeton VPN Android 3.5.0",
+                "changelog": ["Tối ưu pin"],
+                "download_url": "https://github.com/datpusheen/FreetonVPN/releases/download/v3.5.0/FreetonVPN-android-release.apk",
+                "file_size_bytes": 123456,
+                "sha256": "{valid_sha}",
+                "mandatory": false,
+                "min_supported_version": "3.4.0"
+            }}"#
+        );
+        let info = parse_android_manifest(&raw).expect("valid android manifest");
+        assert_eq!(info.version, "3.5.0");
+        assert_eq!(info.sha256, valid_sha);
+        assert_eq!(info.file_size_bytes, 123456);
+
+        let bad_sha = raw.replace(&valid_sha, "not-a-sha256");
+        assert!(parse_android_manifest(&bad_sha).is_err());
+
+        let bad_scheme = raw.replace("https://", "http://");
+        assert!(parse_android_manifest(&bad_scheme).is_err());
     }
 }

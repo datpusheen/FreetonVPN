@@ -1,4 +1,5 @@
 use freeton_core::api::{ServerNode, UserLocation};
+use freeton_core::game_catalog::{GameCatalogMeta, GameProfileEntry};
 use freeton_core::game_mode::{
     DirectProbeResult, GameProbeProtocol, GameRecommendation, GameRegionGroup, GAME_CATALOG,
 };
@@ -8,7 +9,7 @@ use freeton_core::warp::WarpProfile;
 use freeton_core::wg::{ActiveTunnelInfo, TunnelHealthState};
 use serde::{Deserialize, Serialize};
 
-use crate::tray::TrayActionKind;
+use crate::host::{PlatformCapabilities, TrayActionKind};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -41,6 +42,14 @@ pub enum BridgeCommand {
     WarpRegister,
     WarpDelete,
     ImportWarpConf,
+    ImportConfContent {
+        kind: String,
+        content: String,
+    },
+    RefreshGameCatalog {
+        #[serde(default)]
+        force: bool,
+    },
     SaveSettings {
         private_key: String,
         address: String,
@@ -245,6 +254,23 @@ impl From<&ClientConfig> for ClientConfigPayload {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GameCatalogMetaPayload {
+    pub source: String,
+    pub revision: u64,
+    pub updated_at: String,
+}
+
+impl From<&GameCatalogMeta> for GameCatalogMetaPayload {
+    fn from(meta: &GameCatalogMeta) -> Self {
+        Self {
+            source: meta.source.as_str().to_owned(),
+            revision: meta.revision,
+            updated_at: meta.updated_at.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GameServerTargetPayload {
     pub id: String,
@@ -261,7 +287,37 @@ pub struct GameServerTargetPayload {
 pub struct GameProfilePayload {
     pub id: String,
     pub display_name: String,
+    #[serde(default)]
+    pub platforms: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_url: Option<String>,
     pub servers: Vec<GameServerTargetPayload>,
+}
+
+pub fn game_catalog_entries_payload(entries: &[GameProfileEntry]) -> Vec<GameProfilePayload> {
+    entries
+        .iter()
+        .map(|g| GameProfilePayload {
+            id: g.id.clone(),
+            display_name: g.display_name.clone(),
+            platforms: g.platforms.iter().map(|p| p.as_str().to_owned()).collect(),
+            icon_url: g.icon_url.clone(),
+            servers: g
+                .servers
+                .iter()
+                .map(|s| GameServerTargetPayload {
+                    id: s.id.clone(),
+                    display_name: s.display_name.clone(),
+                    region: s.region_str().to_owned(),
+                    probe_host: s.probe_host.clone(),
+                    probe_port: s.probe_port,
+                    protocol: s.protocol_str().to_owned(),
+                    latitude: s.latitude,
+                    longitude: s.longitude,
+                })
+                .collect(),
+        })
+        .collect()
 }
 
 pub fn game_catalog_payload() -> Vec<GameProfilePayload> {
@@ -270,6 +326,8 @@ pub fn game_catalog_payload() -> Vec<GameProfilePayload> {
         .map(|g| GameProfilePayload {
             id: g.id.to_owned(),
             display_name: g.display_name.to_owned(),
+            platforms: vec!["pc".to_owned()],
+            icon_url: None,
             servers: g
                 .servers
                 .iter()
@@ -385,6 +443,9 @@ impl From<&GameRecommendation> for GameRecommendationPayload {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum BridgeEvent {
     InitState {
+        platform: String,
+        capabilities: PlatformCapabilities,
+        game_catalog_meta: GameCatalogMetaPayload,
         is_logged_in: bool,
         account: Option<String>,
         app_version: String,
@@ -399,6 +460,12 @@ pub enum BridgeEvent {
         client_config: ClientConfigPayload,
         startup_enabled: bool,
         game_catalog: Vec<GameProfilePayload>,
+    },
+    GameCatalogUpdated {
+        game_catalog: Vec<GameProfilePayload>,
+        meta: GameCatalogMetaPayload,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        notice: Option<String>,
     },
     ServiceHealth {
         healthy: bool,
@@ -545,6 +612,20 @@ mod tests {
                 animations_enabled: Some(false),
             }
         ));
+
+        let refresh_cmd: BridgeCommand =
+            serde_json::from_str(r#"{"type":"refresh_game_catalog","force":true}"#).unwrap();
+        assert!(matches!(
+            refresh_cmd,
+            BridgeCommand::RefreshGameCatalog { force: true }
+        ));
+
+        let import_cmd: BridgeCommand = serde_json::from_str(
+            r#"{"type":"import_conf_content","kind":"warp","content":"[Interface]\nPrivateKey=x"}"#,
+        )
+        .unwrap();
+        assert!(matches!(import_cmd, BridgeCommand::ImportConfContent { .. }));
+
         let ev = BridgeEvent::ServiceHealth {
             healthy: false,
             error: Some("stopped".into()),

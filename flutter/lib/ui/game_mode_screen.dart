@@ -10,9 +10,16 @@ const String _gameRequestIssueUrl =
     'https://github.com/datpusheen/FreetonVPN/issues/new?template=game-request.yml';
 
 class GameModeScreen extends StatefulWidget {
-  const GameModeScreen({super.key, required this.controller});
+  const GameModeScreen({
+    super.key,
+    required this.controller,
+    this.embeddedInTab = false,
+    this.onConnectedNavigateHome,
+  });
 
   final AppController controller;
+  final bool embeddedInTab;
+  final VoidCallback? onConnectedNavigateHome;
 
   @override
   State<GameModeScreen> createState() => _GameModeScreenState();
@@ -61,7 +68,36 @@ class _GameModeScreenState extends State<GameModeScreen> {
         game.servers.first;
   }
 
-  Widget _gameLogo(String gameId, double size) {
+  Widget _fallbackGameIcon(double size) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: const Color(0xFF2D3748),
+        borderRadius: BorderRadius.circular((size * 0.24).clamp(4.0, 12.0)),
+      ),
+      alignment: Alignment.center,
+      child: Icon(Icons.sports_esports_rounded, size: size * 0.56, color: Colors.white),
+    );
+  }
+
+  Widget _gameLogo(String gameId, double size, {String? iconUrl}) {
+    final safeUrl = (iconUrl != null && iconUrl.trim().toLowerCase().startsWith('https://'))
+        ? iconUrl.trim()
+        : null;
+    final px = (size * 2).round().clamp(32, 256);
+    final Widget fallback = safeUrl != null
+        ? Image.network(
+            safeUrl,
+            width: size,
+            height: size,
+            fit: BoxFit.cover,
+            cacheWidth: px,
+            cacheHeight: px,
+            errorBuilder: (_, _, _) => _fallbackGameIcon(size),
+          )
+        : _fallbackGameIcon(size);
+
     return ClipRRect(
       borderRadius: BorderRadius.circular((size * 0.24).clamp(4.0, 12.0)),
       child: Image.asset(
@@ -69,16 +105,7 @@ class _GameModeScreenState extends State<GameModeScreen> {
         width: size,
         height: size,
         fit: BoxFit.cover,
-        errorBuilder: (_, _, _) => Container(
-          width: size,
-          height: size,
-          decoration: BoxDecoration(
-            color: const Color(0xFF2D3748),
-            borderRadius: BorderRadius.circular((size * 0.24).clamp(4.0, 12.0)),
-          ),
-          alignment: Alignment.center,
-          child: Icon(Icons.sports_esports_rounded, size: size * 0.56, color: Colors.white),
-        ),
+        errorBuilder: (_, _, _) => fallback,
       ),
     );
   }
@@ -86,23 +113,28 @@ class _GameModeScreenState extends State<GameModeScreen> {
   Widget _buildHeader(
     BuildContext context, {
     required String? logoId,
+    String? logoUrl,
     required String title,
     required String subtitle,
     required String badge,
+    bool showBack = true,
+    Widget? trailingAction,
     required VoidCallback onBack,
   }) {
     final scheme = Theme.of(context).colorScheme;
     return Row(
       children: [
-        IconButton(
-          onPressed: onBack,
-          icon: const Icon(Icons.arrow_back_rounded),
-          tooltip: 'Quay lại',
-          visualDensity: VisualDensity.compact,
-        ),
-        const SizedBox(width: 4),
+        if (showBack) ...[
+          IconButton(
+            onPressed: onBack,
+            icon: const Icon(Icons.arrow_back_rounded),
+            tooltip: 'Quay lại',
+            visualDensity: VisualDensity.compact,
+          ),
+          const SizedBox(width: 4),
+        ],
         if (logoId != null) ...[
-          _gameLogo(logoId, 24),
+          _gameLogo(logoId, 24, iconUrl: logoUrl),
           const SizedBox(width: 8),
         ],
         Expanded(
@@ -130,7 +162,11 @@ class _GameModeScreenState extends State<GameModeScreen> {
             ],
           ),
         ),
-        const SizedBox(width: 8),
+        if (trailingAction != null) ...[
+          trailingAction,
+          const SizedBox(width: 4),
+        ],
+        const SizedBox(width: 4),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
           decoration: BoxDecoration(
@@ -183,15 +219,137 @@ class _GameModeScreenState extends State<GameModeScreen> {
     );
   }
 
+  Future<void> _openPlatformFilterMenu(
+    BuildContext buttonContext,
+    AppController ctrl,
+  ) async {
+    final box = buttonContext.findRenderObject() as RenderBox?;
+    final overlay = Overlay.of(buttonContext).context.findRenderObject() as RenderBox?;
+    if (box == null || overlay == null) return;
+    final position = RelativeRect.fromRect(
+      Rect.fromPoints(
+        box.localToGlobal(Offset(0, box.size.height + 4), ancestor: overlay),
+        box.localToGlobal(box.size.bottomRight(Offset.zero), ancestor: overlay),
+      ),
+      Offset.zero & overlay.size,
+    );
+
+    await showMenu<void>(
+      context: buttonContext,
+      position: position,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      items: [
+        PopupMenuItem<void>(
+          enabled: false,
+          padding: EdgeInsets.zero,
+          child: StatefulBuilder(
+            builder: (ctx, setMenuState) {
+              final scheme = Theme.of(ctx).colorScheme;
+              Widget row({
+                required Key key,
+                required String tag,
+                required String label,
+                required IconData icon,
+              }) {
+                final checked = ctrl.isGamePlatformSelected(tag);
+                final isLastChecked = checked && ctrl.activeGamePlatformFilter.length <= 1;
+                return InkWell(
+                  key: key,
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: isLastChecked
+                      ? null
+                      : () {
+                          ctrl.toggleGamePlatformFilter(tag);
+                          setMenuState(() {});
+                          if (mounted) setState(() {});
+                        },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          checked ? Icons.check_box_rounded : Icons.check_box_outline_blank_rounded,
+                          size: 20,
+                          color: isLastChecked
+                              ? scheme.primary.withValues(alpha: 0.5)
+                              : (checked ? scheme.primary : scheme.onSurfaceVariant),
+                        ),
+                        const SizedBox(width: 8),
+                        Icon(icon, size: 17, color: scheme.onSurface),
+                        const SizedBox(width: 6),
+                        Text(
+                          label,
+                          style: Theme.of(ctx).textTheme.bodyMedium?.copyWith(
+                                color: scheme.onSurface,
+                                fontWeight: FontWeight.w600,
+                              ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }
+
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    row(
+                      key: const Key('game_filter_pc'),
+                      tag: 'pc',
+                      label: 'PC',
+                      icon: Icons.desktop_windows_rounded,
+                    ),
+                    row(
+                      key: const Key('game_filter_mobile'),
+                      tag: 'mobile',
+                      label: 'Mobile',
+                      icon: Icons.smartphone_rounded,
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _platformBadge(BuildContext context, String tag) {
+    final scheme = Theme.of(context).colorScheme;
+    final isPc = tag == 'pc';
+    return Tooltip(
+      message: isPc ? 'PC' : 'Mobile',
+      child: Container(
+        padding: const EdgeInsets.all(3),
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Icon(
+          isPc ? Icons.desktop_windows_rounded : Icons.smartphone_rounded,
+          size: 13,
+          color: scheme.onSurfaceVariant,
+        ),
+      ),
+    );
+  }
+
   Widget _buildSelectGameStep(BuildContext context, AppController ctrl) {
     final scheme = Theme.of(context).colorScheme;
     final needle = _searchCtrl.text.trim().toLowerCase();
+    final activePlatforms = ctrl.activeGamePlatformFilter;
     final games = ctrl.gameCatalog
         .where(
           (g) =>
-              needle.isEmpty ||
-              g.displayName.toLowerCase().contains(needle) ||
-              g.id.toLowerCase().contains(needle),
+              (g.platforms.isEmpty || g.platforms.any(activePlatforms.contains)) &&
+              (needle.isEmpty ||
+                  g.displayName.toLowerCase().contains(needle) ||
+                  g.id.toLowerCase().contains(needle)),
         )
         .toList()
       ..sort(
@@ -205,38 +363,161 @@ class _GameModeScreenState extends State<GameModeScreen> {
           context,
           logoId: null,
           title: 'Chế độ Game',
-          subtitle: 'Chọn game để tìm node ping thấp nhất',
+          subtitle: ctrl.gameCatalogMeta != null
+              ? 'Danh mục ${ctrl.gameCatalogMeta!.sourceLabel} • rev ${ctrl.gameCatalogMeta!.revision}'
+              : 'Chọn game để tìm node ping thấp nhất',
           badge: 'Bước 1/3',
+          showBack: !widget.embeddedInTab,
+          trailingAction: IconButton(
+            tooltip: 'Làm mới danh mục game',
+            visualDensity: VisualDensity.compact,
+            onPressed: ctrl.gameCatalogRefreshing
+                ? null
+                : () => ctrl.refreshGameCatalog(force: true),
+            icon: AnimatedRefreshIcon(
+              spinning: ctrl.gameCatalogRefreshing,
+              enabled: ctrl.animationsEnabled,
+              color: ctrl.gameCatalogRefreshing ? scheme.primary : scheme.onSurfaceVariant,
+            ),
+          ),
           onBack: () {
             if (Navigator.canPop(context)) Navigator.pop(context);
           },
         ),
-        const SizedBox(height: 10),
-        TextField(
-          controller: _searchCtrl,
-          onChanged: (v) {
-            ctrl.gameSearchQuery = v;
-            setState(() {});
-          },
-          decoration: InputDecoration(
-            hintText: 'Tìm game...',
-            prefixIcon: const Icon(Icons.search_rounded, size: 20),
-            suffixIcon: _searchCtrl.text.isEmpty
-                ? null
-                : IconButton(
-                    icon: const Icon(Icons.close_rounded, size: 18),
-                    onPressed: () {
-                      _searchCtrl.clear();
-                      ctrl.gameSearchQuery = '';
-                      setState(() {});
-                    },
+        MotionReveal(
+          enabled: ctrl.animationsEnabled,
+          visible: ctrl.gameCatalogNotice != null,
+          child: ctrl.gameCatalogNotice == null
+              ? const SizedBox.shrink()
+              : Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: scheme.secondaryContainer,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      ctrl.gameCatalogNotice!,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: scheme.onSecondaryContainer,
+                          ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(24),
-              borderSide: BorderSide.none,
+                ),
+        ),
+        MotionReveal(
+          enabled: ctrl.animationsEnabled,
+          visible: ctrl.servers.isEmpty,
+          child: Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: scheme.surfaceContainerHigh,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.radar_rounded, size: 18, color: scheme.primary),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Chưa có danh sách máy chủ VPN để đo ping game.',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: ctrl.isScanning ? null : ctrl.scanServers,
+                    child: const Text('Quét ngay'),
+                  ),
+                ],
+              ),
             ),
-            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           ),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _searchCtrl,
+                onChanged: (v) {
+                  ctrl.gameSearchQuery = v;
+                  setState(() {});
+                },
+                decoration: InputDecoration(
+                  hintText: 'Tìm game...',
+                  prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                  suffixIcon: _searchCtrl.text.isEmpty
+                      ? null
+                      : IconButton(
+                          icon: const Icon(Icons.close_rounded, size: 18),
+                          onPressed: () {
+                            _searchCtrl.clear();
+                            ctrl.gameSearchQuery = '';
+                            setState(() {});
+                          },
+                        ),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(24),
+                    borderSide: BorderSide.none,
+                  ),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Builder(
+              builder: (btnCtx) => Material(
+                color: ctrl.isGamePlatformFilterCustom
+                    ? scheme.primaryContainer
+                    : scheme.surfaceContainerHigh,
+                borderRadius: BorderRadius.circular(18),
+                child: InkWell(
+                  key: const Key('game_platform_filter_button'),
+                  borderRadius: BorderRadius.circular(18),
+                  onTap: () => _openPlatformFilterMenu(btnCtx, ctrl),
+                  child: Tooltip(
+                    message: 'Lọc nền tảng (PC / Mobile)',
+                    child: SizedBox(
+                      width: 44,
+                      height: 44,
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          Icon(
+                            Icons.tune_rounded,
+                            size: 20,
+                            color: ctrl.isGamePlatformFilterCustom
+                                ? scheme.onPrimaryContainer
+                                : scheme.onSurfaceVariant,
+                          ),
+                          if (ctrl.isGamePlatformFilterCustom)
+                            Positioned(
+                              right: 9,
+                              top: 9,
+                              child: Container(
+                                width: 7,
+                                height: 7,
+                                decoration: BoxDecoration(
+                                  color: scheme.primary,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
         const SizedBox(height: 10),
         Expanded(
@@ -282,17 +563,35 @@ class _GameModeScreenState extends State<GameModeScreen> {
                           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                           child: Row(
                             children: [
-                              _gameLogo(game.id, 42),
+                              _gameLogo(game.id, 42, iconUrl: game.iconUrl),
                               const SizedBox(width: 12),
                               Expanded(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text(
-                                      game.displayName,
-                                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                                            fontWeight: FontWeight.w700,
+                                    Row(
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            game.displayName,
+                                            style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
                                           ),
+                                        ),
+                                        if (game.platforms.isNotEmpty) ...[
+                                          const SizedBox(width: 6),
+                                          if (game.platforms.contains('pc'))
+                                            _platformBadge(context, 'pc'),
+                                          if (game.platforms.contains('pc') &&
+                                              game.platforms.contains('mobile'))
+                                            const SizedBox(width: 4),
+                                          if (game.platforms.contains('mobile'))
+                                            _platformBadge(context, 'mobile'),
+                                        ],
+                                      ],
                                     ),
                                     Text(
                                       '${game.servers.length} cụm server',
@@ -774,7 +1073,10 @@ class _GameModeScreenState extends State<GameModeScreen> {
                     item: item,
                     directMs: direct?.medianMs,
                     canConnect: !ctrl.gameScanning && !ctrl.tunnelState.isConnecting,
-                    onConnect: () => ctrl.selectAndConnect(item.server),
+                    onConnect: () {
+                      ctrl.selectAndConnect(item.server);
+                      widget.onConnectedNavigateHome?.call();
+                    },
                   ),
                 );
               }),
@@ -850,7 +1152,10 @@ class _GameModeScreenState extends State<GameModeScreen> {
                 FilledButton.icon(
                   onPressed: ctrl.tunnelState.isConnecting
                       ? null
-                      : () => ctrl.selectAndConnect(best.server),
+                      : () {
+                          ctrl.selectAndConnect(best.server);
+                          widget.onConnectedNavigateHome?.call();
+                        },
                   icon: const Icon(Icons.check_rounded, size: 16),
                   label: Text('Kết nối ${best.server.name}'),
                 ),

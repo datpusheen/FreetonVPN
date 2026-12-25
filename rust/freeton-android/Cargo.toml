@@ -1,0 +1,20 @@
+[package]
+name = "freeton-android"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "freeton_android"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+freeton-core = { path = "../freeton-core" }
+freeton-engine = { path = "../freeton-engine" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
+tracing = "0.1"
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"

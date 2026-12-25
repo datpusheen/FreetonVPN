@@ -111,6 +111,27 @@ void main() {
     transport.emit(
       const TunnelStateEvent(
         TunnelState(
+          status: TunnelStatus.verifying,
+          activeTunnel: ActiveTunnelInfo(
+            serverName: 'SG-FREE#1',
+            country: 'SG',
+            entryIp: '1.2.3.4',
+            x25519Pubkey: 'pub',
+            address: '10.2.0.2/32',
+            dns: '10.2.0.1',
+            port: 51820,
+            connectedAtUnix: 1700000000,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('ĐANG XÁC MINH...'), findsOneWidget);
+    expect(find.text('Đang xác minh'), findsOneWidget);
+
+    transport.emit(
+      const TunnelStateEvent(
+        TunnelState(
           status: TunnelStatus.unverified,
           reason: 'Handshake timeout',
           activeTunnel: ActiveTunnelInfo(

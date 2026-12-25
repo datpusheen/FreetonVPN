@@ -30,7 +30,14 @@ browser-extension/node_modules/
 # Local runtime & cache
 *.log
 servers_cache.json
+games_catalog_cache.json
 .cache/
+
+# Android / Gradle build outputs
+flutter/android/.gradle/
+flutter/android/local.properties
+flutter/android/app/build/
+flutter/android/app/src/main/jniLibs/
 
 # IDE & OS
 .vscode/

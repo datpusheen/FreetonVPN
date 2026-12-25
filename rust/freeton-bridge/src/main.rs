@@ -1,20 +1,21 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod captcha;
-mod handlers;
 mod pipe;
-mod protocol;
 mod shell;
 mod tray;
+mod win_host;
 
 use std::future::Future;
 use std::io;
 use std::sync::Arc;
 
-use handlers::{handle_command_with_ticket, BridgeState};
-use protocol::{BridgeCommand, BridgeEvent};
+use freeton_core::storage::{CredentialStore, ServerCacheManager, WindowsCredentialStore};
+use freeton_engine::{handle_command_with_ticket, BridgeCommand, BridgeEvent, EngineState, PipeTransport};
+use pipe::NamedPipeTransport;
 use tokio::io::{AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
+use win_host::WinPlatformHost;
 
 pub async fn write_ndjson_event<W: AsyncWrite + Unpin>(
     writer: &mut W,
@@ -72,7 +73,12 @@ fn init_stderr_tracing() {
 #[tokio::main]
 async fn main() -> io::Result<()> {
     init_stderr_tracing();
-    let state = Arc::new(BridgeState::new_production());
+    let store: Arc<dyn CredentialStore> = Arc::new(WindowsCredentialStore::new());
+    let pipe: Arc<dyn PipeTransport> = Arc::new(NamedPipeTransport::default());
+    let host = Arc::new(WinPlatformHost::default());
+    let cache_path = ServerCacheManager::default_cache_path();
+    let state = Arc::new(EngineState::new(store, pipe, host, cache_path));
+
     let (evt_tx, mut evt_rx) = mpsc::unbounded_channel::<BridgeEvent>();
     state.set_event_tx(evt_tx.clone());
 
@@ -121,8 +127,8 @@ async fn main() -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::protocol::{BridgeCommand, BridgeEvent};
     use super::run_ndjson_loop;
+    use freeton_engine::{BridgeCommand, BridgeEvent};
 
     #[tokio::test]
     async fn ndjson_loop_emits_error_on_malformed_line_and_continues() {

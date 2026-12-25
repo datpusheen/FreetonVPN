@@ -629,7 +629,8 @@ fn resolve_node_coords(node: &ServerNode) -> Option<(f64, f64)> {
 
 fn estimate_node_path_rtt(
     node: &ServerNode,
-    target: &GameServerTarget,
+    target_lat: f64,
+    target_lon: f64,
     user_location: Option<(f64, f64)>,
 ) -> (f64, f64, f64) {
     let node_coords = resolve_node_coords(node);
@@ -641,7 +642,7 @@ fn estimate_node_path_rtt(
         120.0
     };
     let leg2 = if let Some((n_lat, n_lon)) = node_coords {
-        geo_rtt_ms(n_lat, n_lon, target.latitude, target.longitude)
+        geo_rtt_ms(n_lat, n_lon, target_lat, target_lon)
     } else {
         120.0
     };
@@ -786,6 +787,24 @@ pub fn select_game_probe_candidates(
     direct_ping_ms: Option<f64>,
     max_candidates: usize,
 ) -> Vec<ServerNode> {
+    select_game_probe_candidates_at(
+        servers,
+        target.latitude,
+        target.longitude,
+        user_location,
+        direct_ping_ms,
+        max_candidates,
+    )
+}
+
+pub fn select_game_probe_candidates_at(
+    servers: &[ServerNode],
+    target_lat: f64,
+    target_lon: f64,
+    user_location: Option<(f64, f64)>,
+    direct_ping_ms: Option<f64>,
+    max_candidates: usize,
+) -> Vec<ServerNode> {
     if max_candidates == 0 {
         return Vec::new();
     }
@@ -797,7 +816,7 @@ pub fn select_game_probe_candidates(
             continue;
         }
         let (leg1_ms, estimated_rtt_ms, rank_score_ms) =
-            estimate_node_path_rtt(srv, target, user_location);
+            estimate_node_path_rtt(srv, target_lat, target_lon, user_location);
         let cand = ScoredCandidate {
             node: srv.clone(),
             leg1_ms,
@@ -2672,8 +2691,73 @@ pub async fn probe_node_keepalive(
 /// 3. Uses Direct RTT to select adaptive candidate nodes (strict regional when Direct `< 120 ms`,
 ///    broad multi-country when Direct `>= 120 ms` or unreachable).
 /// 4. Probes each selected Proton/WARP node sequentially via `boringtun`.
+/// Runs a full Game Mode benchmark against a dynamic catalog entry from `game_catalog`.
+pub async fn run_game_benchmark_entry<F>(
+    target: &crate::game_catalog::GameServerTargetEntry,
+    all_servers: &[ServerNode],
+    user_location: Option<(f64, f64)>,
+    config: &ClientConfig,
+    warp_profile: Option<&WarpProfile>,
+    cancel_rx: watch::Receiver<bool>,
+    on_progress: F,
+) -> Result<(), String>
+where
+    F: FnMut(GameBenchmarkProgress),
+{
+    run_game_benchmark_spec(
+        &target.id,
+        &target.probe_host,
+        target.probe_port,
+        target.protocol,
+        target.latitude,
+        target.longitude,
+        all_servers,
+        user_location,
+        config,
+        warp_profile,
+        cancel_rx,
+        on_progress,
+    )
+    .await
+}
+
 pub async fn run_game_benchmark<F>(
     target: &GameServerTarget,
+    all_servers: &[ServerNode],
+    user_location: Option<(f64, f64)>,
+    config: &ClientConfig,
+    warp_profile: Option<&WarpProfile>,
+    cancel_rx: watch::Receiver<bool>,
+    on_progress: F,
+) -> Result<(), String>
+where
+    F: FnMut(GameBenchmarkProgress),
+{
+    run_game_benchmark_spec(
+        target.id,
+        target.probe_host,
+        target.probe_port,
+        target.protocol,
+        target.latitude,
+        target.longitude,
+        all_servers,
+        user_location,
+        config,
+        warp_profile,
+        cancel_rx,
+        on_progress,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_game_benchmark_spec<F>(
+    target_id: &str,
+    probe_host: &str,
+    probe_port: u16,
+    protocol: GameProbeProtocol,
+    latitude: f64,
+    longitude: f64,
     all_servers: &[ServerNode],
     user_location: Option<(f64, f64)>,
     config: &ClientConfig,
@@ -2698,40 +2782,27 @@ where
     let proton_wg_port = parse_wg_port(&config.port);
 
     on_progress(GameBenchmarkProgress::ResolvingDns);
-    let target_ip =
-        resolve_ipv4_endpoint(target.probe_host, target.probe_port, &mut cancel_rx).await?;
+    let target_ip = resolve_ipv4_endpoint(probe_host, probe_port, &mut cancel_rx).await?;
 
     if *cancel_rx.borrow() {
         return Err("Đã hủy đo ping".to_owned());
     }
 
     info!(
-        server_id = target.id,
-        host = target.probe_host,
+        server_id = target_id,
+        host = probe_host,
         %target_ip,
         pool_size = all_servers.len(),
         "Starting Game Mode benchmark"
     );
 
     on_progress(GameBenchmarkProgress::MeasuringDirect);
-    let direct = match target.protocol {
+    let direct = match protocol {
         GameProbeProtocol::HttpKeepAlive => {
-            measure_direct_http_keepalive(
-                target_ip,
-                target.probe_host,
-                target.probe_port,
-                &mut cancel_rx,
-            )
-            .await
+            measure_direct_http_keepalive(target_ip, probe_host, probe_port, &mut cancel_rx).await
         }
         GameProbeProtocol::MinecraftSlp => {
-            measure_direct_minecraft_slp(
-                target_ip,
-                target.probe_host,
-                target.probe_port,
-                &mut cancel_rx,
-            )
-            .await
+            measure_direct_minecraft_slp(target_ip, probe_host, probe_port, &mut cancel_rx).await
         }
     };
     if *cancel_rx.borrow() {
@@ -2740,9 +2811,10 @@ where
     let direct_ms = direct.median_ms;
     on_progress(GameBenchmarkProgress::DirectComplete(direct));
 
-    let candidates = select_game_probe_candidates(
+    let candidates = select_game_probe_candidates_at(
         all_servers,
-        target,
+        latitude,
+        longitude,
         user_location,
         direct_ms,
         GAME_MAX_CANDIDATES,
@@ -2768,9 +2840,9 @@ where
                             parse_first_ipv4(&wp.address),
                             wp.endpoint_port.max(1),
                             target_ip,
-                            target.probe_host,
-                            target.probe_port,
-                            target.protocol,
+                            probe_host,
+                            probe_port,
+                            protocol,
                             &mut cancel_rx,
                         )
                         .await
@@ -2806,9 +2878,9 @@ where
                 proton_wg_ip,
                 proton_wg_port,
                 target_ip,
-                target.probe_host,
-                target.probe_port,
-                target.protocol,
+                probe_host,
+                probe_port,
+                protocol,
                 &mut cancel_rx,
             )
             .await

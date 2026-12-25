@@ -147,4 +147,61 @@ void main() {
 
     await tester.runAsync(ctrl.disposeController);
   });
+
+  testWidgets('Android update dialog displays SHA-256 and opens release URL', (tester) async {
+    final t = _DialogTestTransport();
+    final ctrl = AppController(t, enablePolling: false);
+    await ctrl.initialize();
+    const sha = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+    t.emit(
+      InitStateEvent.fromJson({
+        'type': 'init_state',
+        'platform': 'android',
+        'capabilities': {
+          'tray': false,
+          'window_controls': false,
+          'windows_startup': false,
+          'service_repair': false,
+          'auto_install_update': false,
+          'dynamic_system_accent': true,
+        },
+        'is_logged_in': true,
+        'account': 'user@proton.me',
+        'ui_theme': 'teal',
+        'animations_enabled': false,
+      }),
+    );
+    t.emit(
+      const UpdateCheckResultEvent(
+        manual: true,
+        available: true,
+        message: 'Có bản Android mới',
+        info: UpdateInfoModel(
+          version: '3.5.0',
+          releaseDate: '2026-12-26',
+          title: 'Android Release',
+          changelog: ['Bug fixes'],
+          downloadUrl: 'https://example.com/app.apk',
+          fileSizeBytes: 65000000,
+          sha256: sha,
+          mandatory: false,
+          minSupportedVersion: '3.4.0',
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(_host(ctrl, (ctx) => showUpdateDialog(ctx, ctrl)));
+    await tester.pump();
+    await tester.tap(find.text('Open'));
+    await tester.pump();
+
+    expect(find.text('MÃ XÁC THỰC SHA-256'), findsOneWidget);
+    expect(find.text(sha), findsOneWidget);
+    expect(find.text('Tải bản mới'), findsOneWidget);
+    await tester.tap(find.text('Tải bản mới'));
+    await tester.pump();
+    expect(t.sent.any((c) => c['type'] == 'open_url'), isTrue);
+
+    await tester.runAsync(ctrl.disposeController);
+  });
 }

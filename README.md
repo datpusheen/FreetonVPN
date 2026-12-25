@@ -148,6 +148,15 @@ Thư mục giải nén và file ZIP được xuất ra `dist/browser-extension/`
 
 </details>
 
+## Bản Android & Danh mục game động (`games-catalog.json`)
+
+Mã nguồn bản **Android (Android 10+ / API 29+, không cần root)** dùng chung lõi Rust (`freeton-core` + `freeton-engine`) và giao diện Flutter Material 3 với bản Windows:
+
+- **Điều hướng 4 tab tối ưu một tay:** *Kết nối* · *Máy chủ* · *Game Mode* · *Cài đặt* (ẩn ở màn hình đăng nhập; tự tạm dừng vẽ địa cầu 3D khi đổi tab hoặc xuống nền).
+- **Xác minh kết nối trung thực:** sử dụng `com.wireguard.android:tunnel` (`GoBackend`), chỉ hiển thị **Đã kết nối** sau khi xác minh cả bắt tay WireGuard mới lẫn phản hồi DNS qua đường hầm; bí mật lưu trong Android Keystore (`AES-256-GCM`).
+- **Danh mục game JSON gắn nhãn nền tảng dùng chung:** cả PC và Android đọc chung [`games-catalog.json`](games-catalog.json) (nhãn `pc`, `mobile`, hoặc cả hai). Thêm game mới vào tệp JSON này sẽ tự động đồng bộ xuống đúng nền tảng mà **không cần cập nhật ứng dụng**.
+- **Đóng gói tách biệt:** Android dùng [`version-android.json`](version-android.json), build qua [`rust/scripts/build_android.ps1`](rust/scripts/build_android.ps1) hoặc GitHub Actions workflow [`.github/workflows/android-build.yml`](.github/workflows/android-build.yml) (xuất APK kèm `.sha256`).
+
 ## Tuyên bố pháp lý
 
 Freeton VPN là dự án mã nguồn mở độc lập, không thuộc sở hữu, không liên kết và không được ủy quyền hay tài trợ bởi Proton AG, Proton VPN hoặc Cloudflare. Phần mềm được cung cấp nguyên trạng (*as-is*).

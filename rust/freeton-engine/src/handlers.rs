@@ -8,19 +8,23 @@ use freeton_core::api::{
     ApiError, HumanVerificationChallenge, HumanVerificationToken, LoginOutcome, ProtonClient,
     ServerNode, WG_KEY_REFRESH_WINDOW_SECS,
 };
+use freeton_core::game_catalog::{
+    cache_path_beside, fetch_and_cache_remote_catalog, is_catalog_stale, load_initial_catalog,
+    GameServerTargetEntry, LoadedGameCatalog, RemoteCatalogOutcome,
+};
 use freeton_core::game_mode::{
-    compute_recommendation, find_game_server, run_game_benchmark, sort_node_results,
-    DirectProbeResult, GameBenchmarkProgress, NodeGameProbeResult, GAME_MAX_CANDIDATES,
+    compute_recommendation, find_game_server, run_game_benchmark, run_game_benchmark_entry,
+    sort_node_results, DirectProbeResult, GameBenchmarkProgress, NodeGameProbeResult,
+    GAME_MAX_CANDIDATES,
 };
 use freeton_core::ping::{ping_servers, DEFAULT_PING_TIMEOUT_MS, DEFAULT_PING_WORKERS};
 use freeton_core::storage::{
-    read_windows_accent_color, read_windows_geo_country_code, session_username_key,
-    CredentialStore, ServerCacheManager, StartupManager, StoredAuthSession, WindowsCredentialStore,
+    session_username_key, CredentialStore, ServerCacheManager, StoredAuthSession,
     KEYRING_ACCOUNT_SRP, KEYRING_SERVICE_SRP,
 };
 use freeton_core::updater::{
     download_and_verify_update, fetch_custom_update_info, fetch_update_info, is_newer_version,
-    validate_manifest_url, UpdateAction, UpdateInfo,
+    parse_android_manifest, validate_manifest_url, UpdateAction, UpdateInfo,
 };
 use freeton_core::warp::{
     delete_warp_profile, is_warp_server, load_warp_profile, parse_warp_conf,
@@ -28,29 +32,26 @@ use freeton_core::warp::{
     WarpProfile,
 };
 use freeton_core::wg::{
-    validate_address_list, validate_and_build_conf, validate_and_build_warp_conf,
-    validate_dns_list, validate_excluded_ips_list, validate_port_str, validate_wg_key,
-    ActiveTunnelInfo, ServiceRequest, ServiceResponse, TunnelHealthState, ValidatedTunnelSpec,
+    dns_responds_through_tunnel, validate_address_list, validate_and_build_conf,
+    validate_and_build_warp_conf, validate_dns_list, validate_excluded_ips_list, validate_port_str,
+    validate_wg_key, ActiveTunnelInfo, ServiceRequest, ServiceResponse, TunnelHealthState,
+    ValidatedTunnelSpec,
 };
 use freeton_core::APP_VERSION;
 use tokio::sync::{mpsc, watch, Mutex as AsyncMutex};
 use tracing::{debug, warn};
 
-use crate::captcha::solve_challenge_blocking;
-use crate::pipe::{
-    NamedPipeTransport, PipeError, PipeTransport, PIPE_CONNECT_TIMEOUT, PIPE_CONTROL_TIMEOUT,
-    PIPE_STATUS_TIMEOUT,
+use crate::conf::parse_wireguard_conf;
+use crate::host::{
+    PipeError, PipeTransport, PlatformHost, TrayVisualState, PIPE_CONNECT_TIMEOUT,
+    PIPE_CONTROL_TIMEOUT, PIPE_STATUS_TIMEOUT,
 };
 use crate::protocol::{
-    game_catalog_payload, BridgeCommand, BridgeEvent, ClientConfigPayload, DirectProbePayload,
-    GameRecommendationPayload, NodeGameProbePayload, NoticeLevelPayload, ServiceHealthPayload,
-    TunnelStatePayload, TunnelStatusKind, UserLocationPayload, WarpSummary,
+    game_catalog_entries_payload, BridgeCommand, BridgeEvent, ClientConfigPayload,
+    DirectProbePayload, GameCatalogMetaPayload, GameRecommendationPayload, NodeGameProbePayload,
+    NoticeLevelPayload, ServiceHealthPayload, TunnelStatePayload, TunnelStatusKind,
+    UserLocationPayload, WarpSummary,
 };
-use crate::shell::{
-    launch_elevated, open_https_url, open_log_folder, open_realtime_log_cli, parse_wireguard_conf,
-    pick_open_conf_file, pick_save_conf_file, resolve_flutter_exe_path, resolve_service_exe_path,
-};
-use crate::tray::{TrayRuntime, TrayVisualState};
 
 const CAPTCHA_TIMEOUT: Duration = Duration::from_secs(300);
 const WARP_CONNECT_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(6);
@@ -59,20 +60,27 @@ const WARP_CONNECT_RETRY_DELAY: Duration = Duration::from_millis(300);
 pub type WarpProbeFn = Arc<dyn Fn(&mut WarpProfile) + Send + Sync>;
 pub type CaptchaSolverFn =
     Arc<dyn Fn(HumanVerificationChallenge) -> Result<String, String> + Send + Sync>;
+pub type DnsVerifyFn = Arc<dyn Fn(&str, &str, Duration) -> bool + Send + Sync>;
 
-pub struct BridgeState {
+pub type BridgeState = EngineState;
+
+pub struct EngineState {
     pub store: Arc<dyn CredentialStore>,
     pub pipe: Arc<dyn PipeTransport>,
+    pub host: Arc<dyn PlatformHost>,
     pub cache_path: PathBuf,
+    pub game_catalog_cache_path: PathBuf,
     pub proton: ProtonClient,
+    game_catalog_url_override: Option<String>,
+    active_game_catalog: StdMutex<LoadedGameCatalog>,
     pending_2fa: StdMutex<HashMap<String, (String, StoredAuthSession)>>,
     next_pending_id: AtomicU64,
     warp_probe_override: Option<WarpProbeFn>,
     captcha_solver_override: Option<CaptchaSolverFn>,
+    dns_verify_override: Option<DnsVerifyFn>,
     cached_public_ip: StdMutex<Option<(i64, String)>>,
     game_cancel: StdMutex<Option<(u64, watch::Sender<bool>)>>,
     update_cancel: StdMutex<Option<watch::Sender<bool>>>,
-    tray: StdMutex<Option<TrayRuntime>>,
     event_tx: StdMutex<Option<mpsc::UnboundedSender<BridgeEvent>>>,
     connect_generation: AtomicU64,
     connect_cancel: StdMutex<Option<(u64, watch::Sender<bool>)>>,
@@ -87,25 +95,33 @@ pub struct ConnectTicket {
     superseded: bool,
 }
 
-impl BridgeState {
-    pub fn new_production() -> Self {
-        let store: Arc<dyn CredentialStore> = Arc::new(WindowsCredentialStore::new());
-        let pipe: Arc<dyn PipeTransport> = Arc::new(NamedPipeTransport::default());
-        let cache_path = ServerCacheManager::default_cache_path();
+impl EngineState {
+    pub fn new(
+        store: Arc<dyn CredentialStore>,
+        pipe: Arc<dyn PipeTransport>,
+        host: Arc<dyn PlatformHost>,
+        cache_path: PathBuf,
+    ) -> Self {
+        let game_catalog_cache_path = cache_path_beside(&cache_path);
+        let initial_catalog = load_initial_catalog(&game_catalog_cache_path, host.game_platform_tag());
         let proton = ProtonClient::new(Arc::clone(&store));
         Self {
             store,
             pipe,
+            host,
             cache_path,
+            game_catalog_cache_path,
             proton,
+            game_catalog_url_override: None,
+            active_game_catalog: StdMutex::new(initial_catalog),
             pending_2fa: StdMutex::new(HashMap::new()),
             next_pending_id: AtomicU64::new(1),
             warp_probe_override: None,
             captcha_solver_override: None,
+            dns_verify_override: None,
             cached_public_ip: StdMutex::new(None),
             game_cancel: StdMutex::new(None),
             update_cancel: StdMutex::new(None),
-            tray: StdMutex::new(None),
             event_tx: StdMutex::new(None),
             connect_generation: AtomicU64::new(1),
             connect_cancel: StdMutex::new(None),
@@ -123,28 +139,96 @@ impl BridgeState {
         proton_override: Option<ProtonClient>,
         warp_probe_override: Option<WarpProbeFn>,
     ) -> Self {
+        Self::for_test_with_host(
+            store,
+            pipe,
+            Arc::new(crate::host::NoopPlatformHost),
+            cache_path,
+            proton_override,
+            warp_probe_override,
+        )
+    }
+
+    #[cfg(test)]
+    pub fn for_test_with_host(
+        store: Arc<dyn CredentialStore>,
+        pipe: Arc<dyn PipeTransport>,
+        host: Arc<dyn PlatformHost>,
+        cache_path: PathBuf,
+        proton_override: Option<ProtonClient>,
+        warp_probe_override: Option<WarpProbeFn>,
+    ) -> Self {
+        let game_catalog_cache_path = cache_path_beside(&cache_path);
+        let initial_catalog = load_initial_catalog(&game_catalog_cache_path, host.game_platform_tag());
         let proton = proton_override.unwrap_or_else(|| ProtonClient::new(Arc::clone(&store)));
         Self {
             store,
             pipe,
+            host,
             cache_path,
+            game_catalog_cache_path,
             proton,
+            game_catalog_url_override: None,
+            active_game_catalog: StdMutex::new(initial_catalog),
             pending_2fa: StdMutex::new(HashMap::new()),
             next_pending_id: AtomicU64::new(1),
             warp_probe_override,
             captcha_solver_override: Some(Arc::new(|_| {
                 Err("Người dùng đã đóng cửa sổ xác minh CAPTCHA.".to_owned())
             })),
+            dns_verify_override: None,
             cached_public_ip: StdMutex::new(None),
             game_cancel: StdMutex::new(None),
             update_cancel: StdMutex::new(None),
-            tray: StdMutex::new(None),
             event_tx: StdMutex::new(None),
             connect_generation: AtomicU64::new(1),
             connect_cancel: StdMutex::new(None),
             tunnel_op_lock: AsyncMutex::new(()),
             warp_attempt_timeout: WARP_CONNECT_ATTEMPT_TIMEOUT,
             warp_retry_delay: WARP_CONNECT_RETRY_DELAY,
+        }
+    }
+
+    pub fn with_game_catalog_url(mut self, url: Option<String>) -> Self {
+        self.game_catalog_url_override = url;
+        self
+    }
+
+    #[cfg(test)]
+    pub fn with_dns_verify_override(mut self, probe: DnsVerifyFn) -> Self {
+        self.dns_verify_override = Some(probe);
+        self
+    }
+
+    pub fn active_game_catalog_snapshot(&self) -> LoadedGameCatalog {
+        self.active_game_catalog
+            .lock()
+            .expect("active_game_catalog mutex")
+            .clone()
+    }
+
+    pub fn find_dynamic_game_server(
+        &self,
+        game_id: &str,
+        server_id: &str,
+    ) -> Option<GameServerTargetEntry> {
+        let guard = self
+            .active_game_catalog
+            .lock()
+            .expect("active_game_catalog mutex");
+        guard
+            .games
+            .iter()
+            .find(|g| g.id == game_id)
+            .and_then(|g| g.servers.iter().find(|s| s.id == server_id))
+            .cloned()
+    }
+
+    fn verify_dns_through_tunnel(&self, address: &str, dns: &str, timeout: Duration) -> bool {
+        if let Some(ref stub) = self.dns_verify_override {
+            stub(address, dns, timeout)
+        } else {
+            dns_responds_through_tunnel(address, dns, timeout)
         }
     }
 
@@ -215,9 +299,7 @@ impl BridgeState {
     }
 
     pub fn shutdown_tray(&self) {
-        if let Some(mut runtime) = self.tray.lock().expect("tray mutex").take() {
-            runtime.shutdown();
-        }
+        self.host.shutdown_tray();
     }
 
     pub fn sync_tray_for_tunnel(&self, status: TunnelStatusKind) {
@@ -230,9 +312,7 @@ impl BridgeState {
                 TrayVisualState::Connected
             }
         };
-        if let Some(ref runtime) = *self.tray.lock().expect("tray mutex") {
-            runtime.set_status(visual);
-        }
+        self.host.update_tray_state(visual);
     }
 
     async fn probe_warp(&self, profile: &mut WarpProfile) {
@@ -407,6 +487,12 @@ pub async fn handle_command_with_ticket(
         BridgeCommand::WarpRegister => handle_warp_register(state, emit).await,
         BridgeCommand::WarpDelete => handle_warp_delete(state, emit).await,
         BridgeCommand::ImportWarpConf => handle_import_warp_conf(state, emit).await,
+        BridgeCommand::ImportConfContent { kind, content } => {
+            handle_import_conf_content(state, &kind, &content, emit).await
+        }
+        BridgeCommand::RefreshGameCatalog { force } => {
+            handle_refresh_game_catalog(state, force, emit).await
+        }
         BridgeCommand::SaveSettings {
             private_key,
             address,
@@ -442,7 +528,7 @@ pub async fn handle_command_with_ticket(
             .await
         }
         BridgeCommand::FetchWgKey => handle_fetch_wg_key(state, emit).await,
-        BridgeCommand::ImportWgConf => handle_import_wg_conf(emit).await,
+        BridgeCommand::ImportWgConf => handle_import_wg_conf(state, emit).await,
         BridgeCommand::ExportWgConf { server } => handle_export_wg_conf(state, server, emit).await,
         BridgeCommand::RepairService => handle_repair_service(state, emit).await,
         BridgeCommand::CheckUpdate { manual, custom_url } => {
@@ -482,7 +568,8 @@ pub async fn handle_command_with_ticket(
             }
         }
         BridgeCommand::OpenUrl { url } => {
-            if let Err(err) = tokio::task::spawn_blocking(move || open_https_url(&url))
+            let host = Arc::clone(&state.host);
+            if let Err(err) = tokio::task::spawn_blocking(move || host.open_https_url(&url))
                 .await
                 .unwrap_or_else(|e| Err(e.to_string()))
             {
@@ -493,7 +580,8 @@ pub async fn handle_command_with_ticket(
             }
         }
         BridgeCommand::OpenLogFolder => {
-            if let Err(err) = tokio::task::spawn_blocking(open_log_folder)
+            let host = Arc::clone(&state.host);
+            if let Err(err) = tokio::task::spawn_blocking(move || host.open_log_folder())
                 .await
                 .unwrap_or_else(|e| Err(e.to_string()))
             {
@@ -504,7 +592,8 @@ pub async fn handle_command_with_ticket(
             }
         }
         BridgeCommand::OpenRealtimeLogCli => {
-            if let Err(err) = tokio::task::spawn_blocking(open_realtime_log_cli)
+            let host = Arc::clone(&state.host);
+            if let Err(err) = tokio::task::spawn_blocking(move || host.open_realtime_log_cli())
                 .await
                 .unwrap_or_else(|e| Err(e.to_string()))
             {
@@ -543,8 +632,8 @@ async fn resolve_cached_public_ip(state: &BridgeState, tunnel: &mut TunnelStateP
 
 async fn handle_init(state: &BridgeState, emit: &mut (dyn FnMut(BridgeEvent) + Send)) {
     let cfg = state.store.load_client_config().unwrap_or_default();
-    let accent = read_windows_accent_color().map(|(r, g, b)| [r, g, b]);
-    let user_location = offline_location(read_windows_geo_country_code());
+    let accent = state.host.accent_color();
+    let user_location = offline_location(state.host.geo_country_code());
     let account = state
         .store
         .load_auth_session()
@@ -571,8 +660,12 @@ async fn handle_init(state: &BridgeState, emit: &mut (dyn FnMut(BridgeEvent) + S
         }
     }
 
-    let startup_enabled = StartupManager::is_enabled();
+    let startup_enabled = state.host.startup_enabled();
+    let catalog = state.active_game_catalog_snapshot();
     emit(BridgeEvent::InitState {
+        platform: state.host.platform_id().to_owned(),
+        capabilities: state.host.capabilities(),
+        game_catalog_meta: GameCatalogMetaPayload::from(&catalog.meta),
         is_logged_in,
         account,
         app_version: APP_VERSION.to_owned(),
@@ -586,7 +679,7 @@ async fn handle_init(state: &BridgeState, emit: &mut (dyn FnMut(BridgeEvent) + S
         tunnel_state: tunnel_state.clone(),
         client_config: ClientConfigPayload::from(&cfg),
         startup_enabled,
-        game_catalog: game_catalog_payload(),
+        game_catalog: game_catalog_entries_payload(&catalog.games),
     });
     state.sync_tray_for_tunnel(tunnel_state.status);
 
@@ -719,12 +812,11 @@ async fn handle_srp_login(
             let token_res = if let Some(stub) = solver {
                 stub(challenge)
             } else {
-                tokio::task::spawn_blocking(move || {
-                    solve_challenge_blocking(&challenge, CAPTCHA_TIMEOUT)
-                })
-                .await
-                .map_err(|e| format!("CAPTCHA task panicked: {e}"))
-                .and_then(|r| r.map_err(|e| e.to_string()))
+                let host = Arc::clone(&state.host);
+                tokio::task::spawn_blocking(move || host.solve_captcha(challenge, CAPTCHA_TIMEOUT))
+                    .await
+                    .map_err(|e| format!("CAPTCHA task panicked: {e}"))
+                    .and_then(|r| r)
             };
 
             let token = match token_res {
@@ -1083,9 +1175,41 @@ async fn finish_connect_ok(
     cancel_rx: &watch::Receiver<bool>,
     emit: &mut (dyn FnMut(BridgeEvent) + Send),
 ) {
-    let (health, mut tunnel, _) = query_service_status(state.pipe.as_ref()).await;
+    let (health, mut tunnel, raw_health) = query_service_status(state.pipe.as_ref()).await;
     if *cancel_rx.borrow() {
         return;
+    }
+    if state.host.needs_engine_dns_verification() {
+        match raw_health {
+            Some(TunnelHealthState::Verifying(info)) => {
+                finish_connect_status(state, TunnelHealthState::Verifying(info), cancel_rx, emit)
+                    .await;
+                return;
+            }
+            Some(TunnelHealthState::Connected(info)) => {
+                // Re-verify DNS on Android before trusting Connected status.
+                finish_connect_status(state, TunnelHealthState::Verifying(info), cancel_rx, emit)
+                    .await;
+                return;
+            }
+            Some(other @ TunnelHealthState::Unverified { .. }) => {
+                finish_connect_status(state, other, cancel_rx, emit).await;
+                return;
+            }
+            _ => {
+                emit(BridgeEvent::ServiceHealth {
+                    healthy: health.healthy,
+                    error: health.error,
+                });
+                emit_connect_failure(
+                    state,
+                    "Đường hầm VPN chưa xác nhận bắt tay hợp lệ. Vui lòng thử lại hoặc đổi máy chủ."
+                        .to_owned(),
+                    emit,
+                );
+                return;
+            }
+        }
     }
     if tunnel.status == TunnelStatusKind::Disconnected {
         let fallback = ActiveTunnelInfo {
@@ -1129,7 +1253,34 @@ async fn finish_connect_status(
     if *cancel_rx.borrow() {
         return;
     }
-    let mut tunnel = TunnelStatePayload::from_health_state(&health_state, None);
+    let effective_state = match health_state {
+        TunnelHealthState::Verifying(ref info) if state.host.needs_engine_dns_verification() => {
+            // Emit Verifying immediately so the user sees honest progress before DNS verification.
+            let verifying_payload = TunnelStatePayload::from_health_state(&health_state, None);
+            state.sync_tray_for_tunnel(verifying_payload.status);
+            emit(BridgeEvent::TunnelState(verifying_payload));
+
+            let addr = info.address.clone();
+            let dns = info.dns.clone();
+            let ok = state.verify_dns_through_tunnel(&addr, &dns, Duration::from_secs(4));
+            if *cancel_rx.borrow() {
+                return;
+            }
+            let next_state = if ok {
+                TunnelHealthState::Connected(info.clone())
+            } else {
+                TunnelHealthState::Unverified {
+                    info: info.clone(),
+                    reason: "Đã bắt tay WireGuard nhưng không nhận được phản hồi DNS qua đường hầm. Hãy thử lại hoặc đổi máy chủ.".to_owned(),
+                }
+            };
+            state.host.sync_verified_tunnel_state(&next_state);
+            next_state
+        }
+        other => other,
+    };
+
+    let mut tunnel = TunnelStatePayload::from_health_state(&effective_state, None);
     state.sync_tray_for_tunnel(tunnel.status);
     emit(BridgeEvent::TunnelState(tunnel.clone()));
     if tunnel.status == TunnelStatusKind::Connected {
@@ -1505,58 +1656,94 @@ async fn handle_warp_delete(state: &BridgeState, emit: &mut (dyn FnMut(BridgeEve
     });
 }
 
-async fn handle_import_warp_conf(state: &BridgeState, emit: &mut (dyn FnMut(BridgeEvent) + Send)) {
-    let existing = load_warp_profile(state.store.as_ref()).ok().flatten();
-    let picked = tokio::task::spawn_blocking(|| {
-        pick_open_conf_file("Chọn file Cloudflare WARP / wgcf (.conf)")
-    })
+async fn handle_refresh_game_catalog(
+    state: &BridgeState,
+    force: bool,
+    emit: &mut (dyn FnMut(BridgeEvent) + Send),
+) {
+    let now_unix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let current = state.active_game_catalog_snapshot();
+    if !force && !is_catalog_stale(&current.meta, now_unix) {
+        return;
+    }
+    let platform = state.host.game_platform_tag();
+    let res = fetch_and_cache_remote_catalog(
+        state.game_catalog_url_override.as_deref(),
+        &state.game_catalog_cache_path,
+        platform,
+        current.meta.etag.as_deref(),
+    )
     .await;
 
-    let Some(path) = picked.ok().flatten() else {
-        emit(BridgeEvent::WarpUpdated {
-            warp: existing.as_ref().map(WarpSummary::from),
-            server_node: existing.as_ref().map(WarpProfile::to_server_node),
-            error: None,
-            notice: None,
-        });
-        return;
-    };
-
-    let filename = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("wgcf-profile.conf")
-        .to_owned();
-
-    let content = match tokio::task::spawn_blocking(move || std::fs::read_to_string(&path)).await {
-        Ok(Ok(c)) => c,
-        Ok(Err(err)) => {
-            emit(BridgeEvent::WarpUpdated {
-                warp: existing.as_ref().map(WarpSummary::from),
-                server_node: existing.as_ref().map(WarpProfile::to_server_node),
-                error: Some(format!("Không đọc được file {filename}: {err}")),
-                notice: None,
+    match res {
+        Ok(RemoteCatalogOutcome::Updated(loaded)) => {
+            let rev = loaded.meta.revision;
+            let meta = GameCatalogMetaPayload::from(&loaded.meta);
+            let games = game_catalog_entries_payload(&loaded.games);
+            *state
+                .active_game_catalog
+                .lock()
+                .expect("active_game_catalog mutex") = loaded;
+            emit(BridgeEvent::GameCatalogUpdated {
+                game_catalog: games,
+                meta,
+                notice: if force {
+                    Some(format!("Đã cập nhật danh mục game (rev {rev})."))
+                } else {
+                    None
+                },
             });
-            return;
+        }
+        Ok(RemoteCatalogOutcome::NotModified { checked_unix }) => {
+            let mut guard = state
+                .active_game_catalog
+                .lock()
+                .expect("active_game_catalog mutex");
+            guard.meta.last_checked_unix = checked_unix;
+            let meta = GameCatalogMetaPayload::from(&guard.meta);
+            let games = game_catalog_entries_payload(&guard.games);
+            drop(guard);
+            if force {
+                emit(BridgeEvent::GameCatalogUpdated {
+                    game_catalog: games,
+                    meta,
+                    notice: Some("Danh mục game đã là bản mới nhất.".to_owned()),
+                });
+            }
         }
         Err(err) => {
-            emit(BridgeEvent::WarpUpdated {
-                warp: existing.as_ref().map(WarpSummary::from),
-                server_node: existing.as_ref().map(WarpProfile::to_server_node),
-                error: Some(err.to_string()),
-                notice: None,
-            });
-            return;
+            if force {
+                let meta = GameCatalogMetaPayload::from(&current.meta);
+                let games = game_catalog_entries_payload(&current.games);
+                emit(BridgeEvent::GameCatalogUpdated {
+                    game_catalog: games,
+                    meta,
+                    notice: Some(format!(
+                        "Không thể tải danh mục mới — đang giữ bản lưu gần nhất ({err})"
+                    )),
+                });
+            }
         }
-    };
+    }
+}
 
-    match parse_warp_conf(&content) {
+async fn apply_warp_conf_content(
+    state: &BridgeState,
+    filename: &str,
+    content: &str,
+    existing: Option<&WarpProfile>,
+    emit: &mut (dyn FnMut(BridgeEvent) + Send),
+) {
+    match parse_warp_conf(content) {
         Ok(mut profile) => {
             state.probe_warp(&mut profile).await;
             if let Err(err) = save_warp_profile(state.store.as_ref(), &profile) {
                 emit(BridgeEvent::WarpUpdated {
-                    warp: existing.as_ref().map(WarpSummary::from),
-                    server_node: existing.as_ref().map(WarpProfile::to_server_node),
+                    warp: existing.map(WarpSummary::from),
+                    server_node: existing.map(WarpProfile::to_server_node),
                     error: Some(format!("Không lưu được cấu hình WARP: {err}")),
                     notice: None,
                 });
@@ -1578,9 +1765,88 @@ async fn handle_import_warp_conf(state: &BridgeState, emit: &mut (dyn FnMut(Brid
         }
         Err(err) => {
             emit(BridgeEvent::WarpUpdated {
+                warp: existing.map(WarpSummary::from),
+                server_node: existing.map(WarpProfile::to_server_node),
+                error: Some(err),
+                notice: None,
+            });
+        }
+    }
+}
+
+async fn handle_import_conf_content(
+    state: &BridgeState,
+    kind: &str,
+    content: &str,
+    emit: &mut (dyn FnMut(BridgeEvent) + Send),
+) {
+    match kind.trim().to_ascii_lowercase().as_str() {
+        "warp" => {
+            let existing = load_warp_profile(state.store.as_ref()).ok().flatten();
+            apply_warp_conf_content(state, "tệp .conf", content, existing.as_ref(), emit).await;
+        }
+        "wg" => match parse_wireguard_conf(content) {
+            Ok(parsed) => {
+                emit(BridgeEvent::WgConfImported {
+                    private_key: parsed.private_key,
+                    address: parsed.address,
+                    dns: parsed.dns,
+                    cancelled: false,
+                    error: None,
+                });
+            }
+            Err(err) => {
+                emit(BridgeEvent::WgConfImported {
+                    private_key: String::new(),
+                    address: None,
+                    dns: None,
+                    cancelled: false,
+                    error: Some(err),
+                });
+            }
+        },
+        other => {
+            emit(BridgeEvent::Error {
+                command: Some("import_conf_content".to_owned()),
+                message: format!("Loại cấu hình .conf không hợp lệ: {other}"),
+            });
+        }
+    }
+}
+
+async fn handle_import_warp_conf(state: &BridgeState, emit: &mut (dyn FnMut(BridgeEvent) + Send)) {
+    let existing = load_warp_profile(state.store.as_ref()).ok().flatten();
+    let host = Arc::clone(&state.host);
+    let picked = tokio::task::spawn_blocking(move || {
+        host.pick_conf_content("Chọn file Cloudflare WARP / wgcf (.conf)", "warp")
+    })
+    .await;
+
+    match picked {
+        Ok(Ok(Some((filename, content)))) => {
+            apply_warp_conf_content(state, &filename, &content, existing.as_ref(), emit).await;
+        }
+        Ok(Ok(None)) => {
+            emit(BridgeEvent::WarpUpdated {
+                warp: existing.as_ref().map(WarpSummary::from),
+                server_node: existing.as_ref().map(WarpProfile::to_server_node),
+                error: None,
+                notice: None,
+            });
+        }
+        Ok(Err(err)) => {
+            emit(BridgeEvent::WarpUpdated {
                 warp: existing.as_ref().map(WarpSummary::from),
                 server_node: existing.as_ref().map(WarpProfile::to_server_node),
                 error: Some(err),
+                notice: None,
+            });
+        }
+        Err(err) => {
+            emit(BridgeEvent::WarpUpdated {
+                warp: existing.as_ref().map(WarpSummary::from),
+                server_node: existing.as_ref().map(WarpProfile::to_server_node),
+                error: Some(err.to_string()),
                 notice: None,
             });
         }
@@ -1710,13 +1976,14 @@ async fn handle_save_settings(
     }
 
     let mut warning = None;
-    let mut final_startup = StartupManager::is_enabled();
+    let mut final_startup = state.host.startup_enabled();
     if let Some(want_startup) = params.startup_enabled {
-        let exe_path = resolve_flutter_exe_path();
-        if let Err(err) = StartupManager::set_enabled(&exe_path, want_startup) {
-            warning = Some(format!("Đã lưu cấu hình, nhưng không chỉnh được Startup: {err}"));
-        } else {
-            final_startup = want_startup;
+        if state.host.capabilities().windows_startup {
+            if let Err(err) = state.host.set_startup_enabled(want_startup) {
+                warning = Some(format!("Đã lưu cấu hình, nhưng không chỉnh được Startup: {err}"));
+            } else {
+                final_startup = want_startup;
+            }
         }
     }
 
@@ -1750,32 +2017,32 @@ async fn handle_fetch_wg_key(state: &BridgeState, emit: &mut (dyn FnMut(BridgeEv
     }
 }
 
-async fn handle_import_wg_conf(emit: &mut (dyn FnMut(BridgeEvent) + Send)) {
-    let picked = tokio::task::spawn_blocking(|| {
-        pick_open_conf_file("Chọn file cấu hình WireGuard (.conf)")
+async fn handle_import_wg_conf(state: &BridgeState, emit: &mut (dyn FnMut(BridgeEvent) + Send)) {
+    let host = Arc::clone(&state.host);
+    let picked = tokio::task::spawn_blocking(move || {
+        host.pick_conf_content("Chọn file cấu hình WireGuard (.conf)", "wg")
     })
     .await;
 
-    let Some(path) = picked.ok().flatten() else {
-        emit(BridgeEvent::WgConfImported {
-            private_key: String::new(),
-            address: None,
-            dns: None,
-            cancelled: true,
-            error: None,
-        });
-        return;
-    };
-
-    let content = match tokio::task::spawn_blocking(move || std::fs::read_to_string(&path)).await {
-        Ok(Ok(c)) => c,
+    let content = match picked {
+        Ok(Ok(Some((_filename, c)))) => c,
+        Ok(Ok(None)) => {
+            emit(BridgeEvent::WgConfImported {
+                private_key: String::new(),
+                address: None,
+                dns: None,
+                cancelled: true,
+                error: None,
+            });
+            return;
+        }
         Ok(Err(err)) => {
             emit(BridgeEvent::WgConfImported {
                 private_key: String::new(),
                 address: None,
                 dns: None,
                 cancelled: false,
-                error: Some(format!("Không thể đọc file .conf: {err}")),
+                error: Some(err),
             });
             return;
         }
@@ -1880,24 +2147,24 @@ async fn handle_export_wg_conf(
             .collect()
     };
     let default_filename = format!("{safe_name}.conf");
-    let picked = tokio::task::spawn_blocking(move || pick_save_conf_file(&default_filename)).await;
+    let host = Arc::clone(&state.host);
+    let save_res = tokio::task::spawn_blocking(move || {
+        host.save_conf_content(&default_filename, &conf_content)
+    })
+    .await;
 
-    let Some(path) = picked.ok().flatten() else {
-        emit(BridgeEvent::ConfExported {
-            path: None,
-            cancelled: true,
-            error: None,
-        });
-        return;
-    };
-
-    let path_str = path.to_string_lossy().into_owned();
-    let write_res = tokio::task::spawn_blocking(move || std::fs::write(&path, conf_content)).await;
-    match write_res {
-        Ok(Ok(())) => {
+    match save_res {
+        Ok(Ok(Some(path_str))) => {
             emit(BridgeEvent::ConfExported {
                 path: Some(path_str),
                 cancelled: false,
+                error: None,
+            });
+        }
+        Ok(Ok(None)) => {
+            emit(BridgeEvent::ConfExported {
+                path: None,
+                cancelled: true,
                 error: None,
             });
         }
@@ -1905,7 +2172,7 @@ async fn handle_export_wg_conf(
             emit(BridgeEvent::ConfExported {
                 path: None,
                 cancelled: false,
-                error: Some(format!("Không thể ghi file .conf: {err}")),
+                error: Some(err),
             });
         }
         Err(err) => {
@@ -1919,23 +2186,14 @@ async fn handle_export_wg_conf(
 }
 
 async fn handle_repair_service(state: &BridgeState, emit: &mut (dyn FnMut(BridgeEvent) + Send)) {
-    let Some(service_exe) = resolve_service_exe_path() else {
-        emit(BridgeEvent::ServiceRepairStatus {
-            phase: "failed".to_owned(),
-            error: Some("Không tìm thấy FreetonVPNService.exe cạnh ứng dụng.".to_owned()),
-            detail: Some("Missing sibling FreetonVPNService.exe".to_owned()),
-        });
-        return;
-    };
-
     emit(BridgeEvent::ServiceRepairStatus {
         phase: "launching".to_owned(),
         error: None,
         detail: None,
     });
 
-    let exe_clone = service_exe.clone();
-    let launch_res = tokio::task::spawn_blocking(move || launch_elevated(&exe_clone, "--install"))
+    let host = Arc::clone(&state.host);
+    let launch_res = tokio::task::spawn_blocking(move || host.repair_service())
         .await
         .map_err(|e| e.to_string())
         .and_then(|r| r);
@@ -2004,7 +2262,27 @@ async fn handle_check_update(
 
     let fetch_res = match effective_url {
         Some(url) => fetch_custom_update_info(&url).await,
-        None => fetch_update_info(None, None).await,
+        None if !state.host.capabilities().auto_install_update => {
+            let manifest_url = state.host.update_manifest_url();
+            match reqwest::Client::builder()
+                .timeout(Duration::from_secs(6))
+                .build()
+            {
+                Ok(client) => match client.get(manifest_url).send().await {
+                    Ok(resp) if resp.status().is_success() => match resp.text().await {
+                        Ok(body) => parse_android_manifest(&body).map(Some),
+                        Err(err) => Err(freeton_core::updater::UpdateError::Network(err)),
+                    },
+                    Ok(resp) => Err(freeton_core::updater::UpdateError::InvalidManifest(format!(
+                        "Android manifest returned HTTP {}",
+                        resp.status().as_u16()
+                    ))),
+                    Err(err) => Err(freeton_core::updater::UpdateError::Network(err)),
+                },
+                Err(err) => Err(freeton_core::updater::UpdateError::Network(err)),
+            }
+        }
+        None => fetch_update_info(Some(state.host.update_manifest_url()), None).await,
     };
 
     match fetch_res {
@@ -2107,7 +2385,8 @@ async fn handle_download_update(
 
     match outcome {
         Ok(UpdateAction::LaunchVerifiedInstaller(path)) => {
-            let launch_res = tokio::task::spawn_blocking(move || launch_elevated(&path, "/S"))
+            let host = Arc::clone(&state.host);
+            let launch_res = tokio::task::spawn_blocking(move || host.launch_verified_installer(&path, "/S"))
                 .await
                 .map_err(|e| e.to_string())
                 .and_then(|r| r);
@@ -2132,7 +2411,8 @@ async fn handle_download_update(
         }
         Ok(UpdateAction::OpenReleasePageInBrowser(url)) => {
             let url_clone = url.clone();
-            let open_res = tokio::task::spawn_blocking(move || open_https_url(&url_clone))
+            let host = Arc::clone(&state.host);
+            let open_res = tokio::task::spawn_blocking(move || host.open_https_url(&url_clone))
                 .await
                 .map_err(|e| e.to_string())
                 .and_then(|r| r);
@@ -2163,7 +2443,13 @@ async fn handle_start_game_benchmark(
     user_location: Option<[f64; 2]>,
     emit: &mut (dyn FnMut(BridgeEvent) + Send),
 ) {
-    let Some(target) = find_game_server(game_id, server_id) else {
+    let dynamic_target = state.find_dynamic_game_server(game_id, server_id);
+    let static_target = if dynamic_target.is_none() {
+        find_game_server(game_id, server_id)
+    } else {
+        None
+    };
+    if dynamic_target.is_none() && static_target.is_none() {
         emit(BridgeEvent::GameBenchmarkUpdate {
             generation,
             stage: "error".to_owned(),
@@ -2173,10 +2459,24 @@ async fn handle_start_game_benchmark(
             direct: None,
             node_result: None,
             recommendation: None,
-            error: Some("Không tìm thấy máy chủ game đã chọn.".to_owned()),
+            error: Some("Không tìm thấy máy chủ game đã chọn trong danh mục hiện tại.".to_owned()),
         });
         return;
-    };
+    }
+    if candidates.is_empty() {
+        emit(BridgeEvent::GameBenchmarkUpdate {
+            generation,
+            stage: "error".to_owned(),
+            status_text: None,
+            index: None,
+            total: None,
+            direct: None,
+            node_result: None,
+            recommendation: None,
+            error: Some("Chưa có máy chủ VPN khả dụng. Hãy bấm Quét máy chủ trước khi đo Game Mode.".to_owned()),
+        });
+        return;
+    }
 
     let (cancel_tx, mut cancel_rx) = watch::channel(false);
     if let Some((prev_gen, prev_tx)) = state
@@ -2240,91 +2540,114 @@ async fn handle_start_game_benchmark(
     let mut node_results: Vec<NodeGameProbeResult> = Vec::new();
     let cancel_for_bench = cancel_rx.clone();
 
-    let bench_res = run_game_benchmark(
-        target,
-        &candidates,
-        loc,
-        &cfg,
-        warp_profile.as_ref(),
-        cancel_for_bench,
-        |prog| {
-            if *cancel_rx.borrow() {
-                return;
+    let target_display_name = dynamic_target
+        .as_ref()
+        .map(|t| t.display_name.clone())
+        .or_else(|| static_target.map(|t| t.display_name.to_owned()))
+        .unwrap_or_default();
+
+    let mut on_prog = |prog| {
+        if *cancel_rx.borrow() {
+            return;
+        }
+        match prog {
+            GameBenchmarkProgress::ResolvingDns => emit(BridgeEvent::GameBenchmarkUpdate {
+                generation,
+                stage: "resolving_dns".to_owned(),
+                status_text: Some(format!("Đang phân giải địa chỉ {target_display_name}...")),
+                index: Some(0),
+                total: Some(total),
+                direct: None,
+                node_result: None,
+                recommendation: None,
+                error: None,
+            }),
+            GameBenchmarkProgress::MeasuringDirect => emit(BridgeEvent::GameBenchmarkUpdate {
+                generation,
+                stage: "measuring_direct".to_owned(),
+                status_text: Some("Đang đo ping trực tiếp (không bật VPN)...".to_owned()),
+                index: Some(0),
+                total: Some(total),
+                direct: None,
+                node_result: None,
+                recommendation: None,
+                error: None,
+            }),
+            GameBenchmarkProgress::DirectComplete(d) => {
+                direct_res = Some(d.clone());
+                emit(BridgeEvent::GameBenchmarkUpdate {
+                    generation,
+                    stage: "direct_complete".to_owned(),
+                    status_text: Some("Đã xong baseline trực tiếp".to_owned()),
+                    index: Some(0),
+                    total: Some(total),
+                    direct: Some(DirectProbePayload::from(&d)),
+                    node_result: None,
+                    recommendation: None,
+                    error: None,
+                });
             }
-            match prog {
-                GameBenchmarkProgress::ResolvingDns => emit(BridgeEvent::GameBenchmarkUpdate {
+            GameBenchmarkProgress::ProbingNode {
+                index,
+                total: t,
+                server_name,
+            } => emit(BridgeEvent::GameBenchmarkUpdate {
+                generation,
+                stage: "probing_node".to_owned(),
+                status_text: Some(format!("Đang đo qua {server_name} ({}/{t})...", index + 1)),
+                index: Some(index),
+                total: Some(t),
+                direct: None,
+                node_result: None,
+                recommendation: None,
+                error: None,
+            }),
+            GameBenchmarkProgress::NodeComplete {
+                index,
+                total: t,
+                result,
+            } => {
+                node_results.push(result.clone());
+                emit(BridgeEvent::GameBenchmarkUpdate {
                     generation,
-                    stage: "resolving_dns".to_owned(),
-                    status_text: Some(format!("Đang phân giải địa chỉ {}...", target.display_name)),
-                    index: Some(0),
-                    total: Some(total),
-                    direct: None,
-                    node_result: None,
-                    recommendation: None,
-                    error: None,
-                }),
-                GameBenchmarkProgress::MeasuringDirect => emit(BridgeEvent::GameBenchmarkUpdate {
-                    generation,
-                    stage: "measuring_direct".to_owned(),
-                    status_text: Some("Đang đo ping trực tiếp (không bật VPN)...".to_owned()),
-                    index: Some(0),
-                    total: Some(total),
-                    direct: None,
-                    node_result: None,
-                    recommendation: None,
-                    error: None,
-                }),
-                GameBenchmarkProgress::DirectComplete(d) => {
-                    direct_res = Some(d.clone());
-                    emit(BridgeEvent::GameBenchmarkUpdate {
-                        generation,
-                        stage: "direct_complete".to_owned(),
-                        status_text: Some("Đã xong baseline trực tiếp".to_owned()),
-                        index: Some(0),
-                        total: Some(total),
-                        direct: Some(DirectProbePayload::from(&d)),
-                        node_result: None,
-                        recommendation: None,
-                        error: None,
-                    });
-                }
-                GameBenchmarkProgress::ProbingNode {
-                    index,
-                    total: t,
-                    server_name,
-                } => emit(BridgeEvent::GameBenchmarkUpdate {
-                    generation,
-                    stage: "probing_node".to_owned(),
-                    status_text: Some(format!("Đang đo qua {server_name} ({}/{t})...", index + 1)),
-                    index: Some(index),
+                    stage: "node_complete".to_owned(),
+                    status_text: Some(format!("Đã đo xong {} ({}/{t})", result.server.name, index + 1)),
+                    index: Some(index + 1),
                     total: Some(t),
                     direct: None,
-                    node_result: None,
+                    node_result: Some(NodeGameProbePayload::from(&result)),
                     recommendation: None,
                     error: None,
-                }),
-                GameBenchmarkProgress::NodeComplete {
-                    index,
-                    total: t,
-                    result,
-                } => {
-                    node_results.push(result.clone());
-                    emit(BridgeEvent::GameBenchmarkUpdate {
-                        generation,
-                        stage: "node_complete".to_owned(),
-                        status_text: Some(format!("Đã đo xong {} ({}/{t})", result.server.name, index + 1)),
-                        index: Some(index + 1),
-                        total: Some(t),
-                        direct: None,
-                        node_result: Some(NodeGameProbePayload::from(&result)),
-                        recommendation: None,
-                        error: None,
-                    });
-                }
+                });
             }
-        },
-    )
-    .await;
+        }
+    };
+
+    let bench_res = if let Some(ref entry) = dynamic_target {
+        run_game_benchmark_entry(
+            entry,
+            &candidates,
+            loc,
+            &cfg,
+            warp_profile.as_ref(),
+            cancel_for_bench,
+            &mut on_prog,
+        )
+        .await
+    } else if let Some(target) = static_target {
+        run_game_benchmark(
+            target,
+            &candidates,
+            loc,
+            &cfg,
+            warp_profile.as_ref(),
+            cancel_for_bench,
+            &mut on_prog,
+        )
+        .await
+    } else {
+        Err("Không tìm thấy máy chủ game đã chọn.".to_owned())
+    };
 
     {
         let mut guard = state.game_cancel.lock().expect("game_cancel mutex");
@@ -2373,10 +2696,8 @@ async fn handle_start_game_benchmark(
 }
 
 async fn handle_start_tray(state: &BridgeState, emit: &mut (dyn FnMut(BridgeEvent) + Send)) {
-    {
-        if state.tray.lock().expect("tray mutex").is_some() {
-            return;
-        }
+    if !state.host.capabilities().tray {
+        return;
     }
     let Some(tx) = state.event_tx.lock().expect("event_tx mutex").clone() else {
         return;
@@ -2387,21 +2708,16 @@ async fn handle_start_tray(state: &BridgeState, emit: &mut (dyn FnMut(BridgeEven
         TunnelStatusKind::Connecting | TunnelStatusKind::Verifying => TrayVisualState::Connecting,
         TunnelStatusKind::Connected | TunnelStatusKind::Unverified => TrayVisualState::Connected,
     };
-    match TrayRuntime::start(
+    if let Err(err) = state.host.start_tray(
         initial,
         Arc::new(move |action| {
             let _ = tx.send(BridgeEvent::TrayAction { action });
         }),
     ) {
-        Ok(runtime) => {
-            *state.tray.lock().expect("tray mutex") = Some(runtime);
-        }
-        Err(err) => {
-            emit(BridgeEvent::Error {
-                command: Some("start_tray".to_owned()),
-                message: err,
-            });
-        }
+        emit(BridgeEvent::Error {
+            command: Some("start_tray".to_owned()),
+            message: err,
+        });
     }
 }
 
@@ -2425,7 +2741,7 @@ async fn handle_shutdown_on_exit(state: &BridgeState, emit: &mut (dyn FnMut(Brid
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pipe::PipeFuture;
+    use crate::host::PipeFuture;
     use std::collections::HashMap;
     use std::sync::Mutex as StdMutex;
     use freeton_core::storage::{
@@ -3573,5 +3889,314 @@ mod tests {
             events.last(),
             Some(BridgeEvent::TunnelState(t)) if t.status == TunnelStatusKind::Disconnected
         ));
+    }
+
+    struct AndroidMockHost;
+
+    impl PlatformHost for AndroidMockHost {
+        fn platform_id(&self) -> &'static str {
+            "android"
+        }
+
+        fn game_platform_tag(&self) -> freeton_core::game_catalog::GamePlatformTag {
+            freeton_core::game_catalog::GamePlatformTag::Mobile
+        }
+
+        fn capabilities(&self) -> crate::host::PlatformCapabilities {
+            crate::host::PlatformCapabilities::android()
+        }
+
+        fn needs_engine_dns_verification(&self) -> bool {
+            true
+        }
+    }
+
+    fn sample_tunnel_info() -> ActiveTunnelInfo {
+        ActiveTunnelInfo {
+            server_name: "SG-FREE#1".to_owned(),
+            country: "SG".to_owned(),
+            entry_ip: "198.51.100.20".to_owned(),
+            x25519_pubkey: base64::Engine::encode(
+                &base64::engine::general_purpose::STANDARD,
+                [7u8; 32],
+            ),
+            address: "10.2.0.2/32".to_owned(),
+            dns: "10.2.0.1".to_owned(),
+            port: 51820,
+            connected_at_unix: 1_700_000_000,
+        }
+    }
+
+    #[tokio::test]
+    async fn android_connect_verifies_dns_before_reporting_connected() {
+        let store = Arc::new(MemoryStore::default());
+        let mut cfg = ClientConfig::default();
+        cfg.private_key = base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD,
+            [3u8; 32],
+        );
+        cfg.expiration = 0;
+        store.save_client_config(&cfg).unwrap();
+
+        let node = ServerNode {
+            name: "SG-FREE#1".into(),
+            country: "SG".into(),
+            entry_country: "SG".into(),
+            city: "Singapore".into(),
+            load: Some(20.0),
+            status: 1,
+            domain: "sg-01.protonvpn.net".into(),
+            entry_ip: "198.51.100.20".into(),
+            exit_ip: "198.51.100.20".into(),
+            x25519_public_key: sample_tunnel_info().x25519_pubkey,
+            active_physical_servers: 1,
+            ping_target: "198.51.100.20".into(),
+            ping_ms: Some(30.0),
+            latitude: None,
+            longitude: None,
+        };
+
+        // Case 1: Handshake OK (Verifying) + DNS OK -> Connected
+        let pipe_ok = Arc::new(MockPipe::with_responses(vec![Ok(ServiceResponse::Status(
+            TunnelHealthState::Verifying(sample_tunnel_info()),
+        ))]));
+        let state_ok = BridgeState::for_test_with_host(
+            store.clone(),
+            pipe_ok,
+            Arc::new(AndroidMockHost),
+            std::env::temp_dir().join("ft_android_dns_ok.json"),
+            None,
+            None,
+        )
+        .with_dns_verify_override(Arc::new(|_, _, _| true));
+
+        let mut events_ok = Vec::new();
+        handle_command(&state_ok, BridgeCommand::Connect { server: node.clone() }, &mut |e| {
+            events_ok.push(e)
+        })
+        .await;
+        assert!(events_ok.iter().any(|e| matches!(
+            e,
+            BridgeEvent::TunnelState(t) if t.status == TunnelStatusKind::Verifying
+        )));
+        assert!(events_ok.iter().any(|e| matches!(
+            e,
+            BridgeEvent::TunnelState(t) if t.status == TunnelStatusKind::Connected
+        )));
+
+        // Case 2: Handshake OK (Verifying) + DNS FAIL -> Unverified (never Connected!)
+        let pipe_fail = Arc::new(MockPipe::with_responses(vec![Ok(ServiceResponse::Status(
+            TunnelHealthState::Verifying(sample_tunnel_info()),
+        ))]));
+        let state_fail = BridgeState::for_test_with_host(
+            store,
+            pipe_fail,
+            Arc::new(AndroidMockHost),
+            std::env::temp_dir().join("ft_android_dns_fail.json"),
+            None,
+            None,
+        )
+        .with_dns_verify_override(Arc::new(|_, _, _| false));
+
+        let mut events_fail = Vec::new();
+        handle_command(&state_fail, BridgeCommand::Connect { server: node.clone() }, &mut |e| {
+            events_fail.push(e)
+        })
+        .await;
+        assert!(!events_fail.iter().any(|e| matches!(
+            e,
+            BridgeEvent::TunnelState(t) if t.status == TunnelStatusKind::Connected
+        )));
+        assert!(events_fail.iter().any(|e| matches!(
+            e,
+            BridgeEvent::TunnelState(t) if t.status == TunnelStatusKind::Unverified
+        )));
+
+        // Case 3: ServiceResponse::Ok while status is Disconnected MUST NOT fabricate Connected on Android.
+        let pipe_unverified_ok = Arc::new(MockPipe::with_responses(vec![
+            Ok(ServiceResponse::Ok),
+            Ok(ServiceResponse::Status(TunnelHealthState::Disconnected)),
+        ]));
+        let state_no_fake = BridgeState::for_test_with_host(
+            Arc::new(MemoryStore::default()),
+            pipe_unverified_ok,
+            Arc::new(AndroidMockHost),
+            std::env::temp_dir().join("ft_android_no_fake.json"),
+            None,
+            None,
+        );
+        let mut fake_cfg = ClientConfig::default();
+        fake_cfg.private_key = base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD,
+            [3u8; 32],
+        );
+        state_no_fake.store.save_client_config(&fake_cfg).unwrap();
+        let mut events_no_fake = Vec::new();
+        handle_command(&state_no_fake, BridgeCommand::Connect { server: node }, &mut |e| {
+            events_no_fake.push(e)
+        })
+        .await;
+        assert!(!events_no_fake.iter().any(|e| matches!(
+            e,
+            BridgeEvent::TunnelState(t) if t.status == TunnelStatusKind::Connected
+        )));
+        assert!(events_no_fake.iter().any(|e| matches!(e, BridgeEvent::Error { .. })));
+    }
+
+    #[tokio::test]
+    async fn refresh_game_catalog_updates_from_local_server_and_keeps_cache_on_error() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let body = r#"{
+          "schema_version": 1,
+          "revision": 9,
+          "updated_at": "2026-12-26",
+          "games": [
+            {
+              "id": "pc-only-test",
+              "display_name": "PC Only",
+              "platforms": ["pc"],
+              "servers": [{"id":"p1","display_name":"SG","region":"asia","probe_host":"dynamodb.ap-southeast-1.amazonaws.com","probe_port":80,"protocol":"http_keep_alive","latitude":1.35,"longitude":103.82}]
+            },
+            {
+              "id": "mobile-new-test",
+              "display_name": "Mobile New",
+              "platforms": ["mobile"],
+              "servers": [{"id":"m1","display_name":"SG","region":"asia","probe_host":"dynamodb.ap-southeast-1.amazonaws.com","probe_port":80,"protocol":"http_keep_alive","latitude":1.35,"longitude":103.82}]
+            }
+          ]
+        }"#;
+        let server_task = tokio::spawn(async move {
+            // Serve 1 valid response and 1 malformed response
+            for payload in [body, "{malformed-json"] {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut req_buf = [0u8; 1024];
+                let _ = sock.read(&mut req_buf).await;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nETag: \"rev9\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    payload.len(),
+                    payload
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let dir = std::env::temp_dir().join(format!("ft_engine_cat_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache_path = dir.join("servers_cache.json");
+        let store = Arc::new(MemoryStore::default());
+        let pipe = Arc::new(MockPipe::with_responses(vec![]));
+        let state = BridgeState::for_test_with_host(
+            store,
+            pipe,
+            Arc::new(AndroidMockHost),
+            cache_path,
+            None,
+            None,
+        )
+        .with_game_catalog_url(Some(format!("http://{addr}/games-catalog.json")));
+
+        let mut evs = Vec::new();
+        handle_command(&state, BridgeCommand::RefreshGameCatalog { force: true }, &mut |e| {
+            evs.push(e)
+        })
+        .await;
+        let updated = evs.iter().find_map(|e| match e {
+            BridgeEvent::GameCatalogUpdated { game_catalog, meta, .. } => Some((game_catalog, meta)),
+            _ => None,
+        });
+        let (games, meta) = updated.expect("should emit GameCatalogUpdated");
+        assert_eq!(meta.source, "remote");
+        assert_eq!(meta.revision, 9);
+        assert_eq!(games.len(), 2);
+        assert!(games.iter().any(|g| g.id == "mobile-new-test"));
+        assert!(games.iter().any(|g| g.id == "pc-only-test"));
+
+        // Second refresh receives malformed JSON -> retains rev 9 catalog cleanly!
+        let mut evs2 = Vec::new();
+        handle_command(&state, BridgeCommand::RefreshGameCatalog { force: true }, &mut |e| {
+            evs2.push(e)
+        })
+        .await;
+        let retained = evs2.iter().find_map(|e| match e {
+            BridgeEvent::GameCatalogUpdated { game_catalog, meta, notice } => Some((game_catalog, meta, notice)),
+            _ => None,
+        });
+        let (games2, meta2, notice2) = retained.expect("should emit retained catalog notice");
+        assert_eq!(meta2.revision, 9);
+        assert_eq!(games2.len(), 2);
+        assert!(games2.iter().any(|g| g.id == "mobile-new-test"));
+        assert!(notice2.is_some());
+
+        server_task.await.unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn import_conf_content_validates_fail_closed_and_game_benchmark_guides_empty_servers() {
+        let store = Arc::new(MemoryStore::default());
+        let pipe = Arc::new(MockPipe::with_responses(vec![]));
+        let state = BridgeState::for_test_with_host(
+            store,
+            pipe,
+            Arc::new(AndroidMockHost),
+            std::env::temp_dir().join("ft_import_conf_test.json"),
+            None,
+            None,
+        );
+
+        let mut bad_evs = Vec::new();
+        handle_command(
+            &state,
+            BridgeCommand::ImportConfContent {
+                kind: "wg".to_owned(),
+                content: "[Interface]\nPrivateKey = not-a-key\n".to_owned(),
+            },
+            &mut |e| bad_evs.push(e),
+        )
+        .await;
+        assert!(bad_evs.iter().any(|e| matches!(
+            e,
+            BridgeEvent::WgConfImported { error: Some(_), .. }
+        )));
+
+        let valid_key = base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD,
+            [9u8; 32],
+        );
+        let mut ok_evs = Vec::new();
+        handle_command(
+            &state,
+            BridgeCommand::ImportConfContent {
+                kind: "wg".to_owned(),
+                content: format!("[Interface]\nPrivateKey = {valid_key}\nDNS = 1.1.1.1\n"),
+            },
+            &mut |e| ok_evs.push(e),
+        )
+        .await;
+        assert!(ok_evs.iter().any(|e| matches!(
+            e,
+            BridgeEvent::WgConfImported { error: None, private_key, .. } if private_key == &valid_key
+        )));
+
+        // Empty candidate VPN pool returns friendly Vietnamese guidance instead of empty run.
+        let mut bench_evs = Vec::new();
+        handle_command(
+            &state,
+            BridgeCommand::StartGameBenchmark {
+                generation: 42,
+                game_id: "roblox".to_owned(),
+                server_id: "rb-singapore".to_owned(),
+                candidates: vec![],
+                user_location: None,
+            },
+            &mut |e| bench_evs.push(e),
+        )
+        .await;
+        assert!(bench_evs.iter().any(|e| matches!(
+            e,
+            BridgeEvent::GameBenchmarkUpdate { generation: 42, stage, error: Some(msg), .. }
+                if stage == "error" && msg.contains("Quét máy chủ")
+        )));
     }
 }

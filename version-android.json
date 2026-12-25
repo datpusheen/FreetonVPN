@@ -1,0 +1,16 @@
+{
+  "version": "3.4.0",
+  "version_code": 1,
+  "release_date": "2026-12-25",
+  "title": "Freeton VPN v3.4.0 (Android Preview 1)",
+  "changelog": [
+    "• Bản phát hành thử nghiệm Android đầu tiên: kết nối Cloudflare WARP 1 chạm và Proton VPN Free (2FA + CAPTCHA trong ứng dụng).",
+    "• Thanh điều hướng dưới cùng 4 tab (Kết nối, Máy chủ, Game Mode, Cài đặt), hiệu ứng Material 3 đầy đủ, tối ưu pin khi chạy nền.",
+    "• Danh mục Game Mode động gắn nhãn nền tảng (pc/mobile) đồng bộ từ games-catalog.json kèm bộ lọc PC/Mobile và thẻ biểu tượng nền tảng."
+  ],
+  "download_url": "https://github.com/datpusheen/FreetonVPN/releases/download/v3.4.0-android.1/FreetonVPN-android-release.apk",
+  "file_size_bytes": 68850342,
+  "sha256": "d12643818bfca660a916fbf961e4d897683a6ebc892d58ca1aecba35a66e355a",
+  "mandatory": false,
+  "min_supported_version": "3.4.0"
+}

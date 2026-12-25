@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:freeton_flutter/bridge/models.dart';
 import 'package:freeton_flutter/ui/motion.dart';
 import 'package:freeton_flutter/globe/globe_data.dart';
 import 'package:freeton_flutter/state/app_controller.dart';
@@ -74,6 +75,17 @@ class StatusCard extends StatelessWidget {
       badgeText = _formatDuration(controller.sessionDuration);
       badgeBg = Color.lerp(scheme.primaryContainer, scheme.surface, 0.25)!;
       badgeFg = scheme.onPrimaryContainer;
+    } else if (tunnel.status == TunnelStatus.verifying) {
+      final srv = tunnel.activeTunnel;
+      final srvName = srv?.serverName ?? controller.selectedServer?.name ?? 'VPN Server';
+      cardFill = extra.warningContainer;
+      headline = 'ĐANG XÁC MINH...';
+      headlineColor = extra.onWarningContainer;
+      subtitle = 'Đã bắt tay với $srvName — đang xác minh DNS qua đường hầm...';
+      subtitleColor = extra.onWarningContainer;
+      badgeText = 'Đang xác minh';
+      badgeBg = Color.lerp(extra.warningContainer, scheme.surface, 0.25)!;
+      badgeFg = extra.warning;
     } else if (tunnel.isRunning) {
       final reason = (tunnel.reason != null && tunnel.reason!.trim().isNotEmpty)
           ? tunnel.reason!.trim()

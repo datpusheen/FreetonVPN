@@ -1,42 +1,13 @@
-use std::future::Future;
 use std::io;
 use std::os::windows::io::{FromRawHandle, IntoRawHandle, OwnedHandle, RawHandle};
-use std::pin::Pin;
 use std::time::{Duration, Instant};
 
 use freeton_core::wg::{ServiceRequest, ServiceResponse, SERVICE_PIPE_NAME};
+pub use freeton_engine::host::{PipeError, PipeFuture, PipeTransport};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::windows::named_pipe::NamedPipeClient;
 
 const MAX_IPC_RESPONSE_BYTES: usize = 256 * 1024;
-pub const PIPE_STATUS_TIMEOUT: Duration = Duration::from_secs(5);
-pub const PIPE_CONTROL_TIMEOUT: Duration = Duration::from_secs(20);
-pub const PIPE_CONNECT_TIMEOUT: Duration = Duration::from_secs(45);
-
-pub type PipeFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PipeError {
-    Unavailable(String),
-    Io(String),
-    Protocol(String),
-}
-
-impl std::fmt::Display for PipeError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unavailable(msg) | Self::Io(msg) | Self::Protocol(msg) => f.write_str(msg),
-        }
-    }
-}
-
-pub trait PipeTransport: Send + Sync {
-    fn send_request<'a>(
-        &'a self,
-        req: &'a ServiceRequest,
-        timeout: Duration,
-    ) -> PipeFuture<'a, Result<ServiceResponse, PipeError>>;
-}
 
 pub struct NamedPipeTransport {
     pipe_name: String,

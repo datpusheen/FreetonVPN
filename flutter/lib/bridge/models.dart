@@ -1,6 +1,7 @@
 import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
+import 'package:freeton_flutter/platform/platform_profile.dart';
 import 'package:freeton_flutter/theme/freeton_theme.dart';
 
 enum NoticeLevel { info, warning, success, error }
@@ -197,16 +198,47 @@ class GameServerTargetModel {
 }
 
 @immutable
+class GameCatalogMetaModel {
+  const GameCatalogMetaModel({
+    required this.source,
+    required this.revision,
+    required this.updatedAt,
+  });
+
+  final String source;
+  final int revision;
+  final String updatedAt;
+
+  String get sourceLabel => switch (source) {
+        'remote' => 'Trực tuyến',
+        'cache' => 'Bộ nhớ đệm',
+        _ => 'Mặc định',
+      };
+
+  factory GameCatalogMetaModel.fromJson(Map<String, dynamic> json) {
+    return GameCatalogMetaModel(
+      source: (json['source'] as String?) ?? 'bundled',
+      revision: (json['revision'] as num?)?.toInt() ?? 1,
+      updatedAt: (json['updated_at'] as String?) ?? '',
+    );
+  }
+}
+
+@immutable
 class GameProfileModel {
   const GameProfileModel({
     required this.id,
     required this.displayName,
     required this.servers,
+    this.platforms = const [],
+    this.iconUrl,
   });
 
   final String id;
   final String displayName;
   final List<GameServerTargetModel> servers;
+  final List<String> platforms;
+  final String? iconUrl;
 
   factory GameProfileModel.fromJson(Map<String, dynamic> json) {
     final rawServers = json['servers'];
@@ -216,10 +248,17 @@ class GameProfileModel {
             .map(GameServerTargetModel.fromJson)
             .toList()
         : const <GameServerTargetModel>[];
+    final rawPlatforms = json['platforms'];
+    final parsedPlatforms = rawPlatforms is List
+        ? rawPlatforms.whereType<String>().toList()
+        : const <String>[];
+    final rawIcon = (json['icon_url'] as String?)?.trim();
     return GameProfileModel(
       id: (json['id'] as String?) ?? '',
       displayName: (json['display_name'] as String?) ?? '',
       servers: parsedServers,
+      platforms: parsedPlatforms,
+      iconUrl: (rawIcon != null && rawIcon.isNotEmpty) ? rawIcon : null,
     );
   }
 }
@@ -641,6 +680,7 @@ sealed class BridgeEvent {
     final type = json['type'] as String?;
     return switch (type) {
       'init_state' => InitStateEvent.fromJson(json),
+      'game_catalog_updated' => GameCatalogUpdatedEvent.fromJson(json),
       'service_health' => ServiceHealthEvent(
           healthy: (json['healthy'] as bool?) ?? false,
           error: json['error'] as String?,
@@ -809,12 +849,18 @@ class InitStateEvent extends BridgeEvent {
     required this.warp,
     required this.serviceHealth,
     required this.tunnelState,
+    this.platform = 'windows',
+    this.capabilities = PlatformCapabilitiesModel.desktopDefault,
+    this.gameCatalogMeta,
     this.appVersion = '3.3.0',
     this.clientConfig = const ClientConfigModel(),
     this.startupEnabled = false,
     this.gameCatalog = const [],
   });
 
+  final String platform;
+  final PlatformCapabilitiesModel capabilities;
+  final GameCatalogMetaModel? gameCatalogMeta;
   final bool isLoggedIn;
   final String? account;
   final String appVersion;
@@ -851,7 +897,23 @@ class InitStateEvent extends BridgeEvent {
     final cfg = json['client_config'] is Map<String, dynamic>
         ? ClientConfigModel.fromJson(json['client_config'] as Map<String, dynamic>)
         : ClientConfigModel(uiTheme: theme, animationsEnabled: anim);
+    final platform = (json['platform'] as String?) ?? 'windows';
+    final capFallback = platform == 'android'
+        ? PlatformCapabilitiesModel.androidDefault
+        : PlatformCapabilitiesModel.desktopDefault;
+    final caps = PlatformCapabilitiesModel.fromJson(
+      json['capabilities'] is Map<String, dynamic>
+          ? json['capabilities'] as Map<String, dynamic>
+          : null,
+      fallback: capFallback,
+    );
+    final meta = json['game_catalog_meta'] is Map<String, dynamic>
+        ? GameCatalogMetaModel.fromJson(json['game_catalog_meta'] as Map<String, dynamic>)
+        : null;
     return InitStateEvent(
+      platform: platform,
+      capabilities: caps,
+      gameCatalogMeta: meta,
       isLoggedIn: (json['is_logged_in'] as bool?) ?? false,
       account: json['account'] as String?,
       appVersion: (json['app_version'] as String?) ?? '3.3.0',
@@ -874,6 +936,38 @@ class InitStateEvent extends BridgeEvent {
       clientConfig: cfg,
       startupEnabled: (json['startup_enabled'] as bool?) ?? false,
       gameCatalog: catalog,
+    );
+  }
+}
+
+class GameCatalogUpdatedEvent extends BridgeEvent {
+  const GameCatalogUpdatedEvent({
+    required this.gameCatalog,
+    required this.meta,
+    this.notice,
+  });
+
+  final List<GameProfileModel> gameCatalog;
+  final GameCatalogMetaModel meta;
+  final String? notice;
+
+  factory GameCatalogUpdatedEvent.fromJson(Map<String, dynamic> json) {
+    final catalogRaw = json['game_catalog'];
+    final catalog = catalogRaw is List
+        ? catalogRaw
+            .whereType<Map<String, dynamic>>()
+            .map(GameProfileModel.fromJson)
+            .toList()
+        : const <GameProfileModel>[];
+    final meta = json['game_catalog_meta'] is Map<String, dynamic>
+        ? GameCatalogMetaModel.fromJson(json['game_catalog_meta'] as Map<String, dynamic>)
+        : json['meta'] is Map<String, dynamic>
+            ? GameCatalogMetaModel.fromJson(json['meta'] as Map<String, dynamic>)
+            : const GameCatalogMetaModel(source: 'bundled', revision: 1, updatedAt: '');
+    return GameCatalogUpdatedEvent(
+      gameCatalog: catalog,
+      meta: meta,
+      notice: json['notice'] as String?,
     );
   }
 }

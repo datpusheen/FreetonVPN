@@ -4,6 +4,7 @@ import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:freeton_flutter/bridge/bridge_client.dart';
 import 'package:freeton_flutter/bridge/models.dart';
+import 'package:freeton_flutter/platform/platform_profile.dart';
 import 'package:freeton_flutter/theme/freeton_theme.dart';
 
 enum ServerSortMode {
@@ -73,6 +74,14 @@ class AppController extends ChangeNotifier {
   Duration sessionDuration = Duration.zero;
   ClientConfigModel clientConfig = const ClientConfigModel();
   bool startupEnabled = false;
+  String platformName = 'windows';
+  PlatformCapabilitiesModel capabilities = PlatformCapabilitiesModel.desktopDefault;
+  GameCatalogMetaModel? gameCatalogMeta;
+  bool gameCatalogRefreshing = false;
+  String? gameCatalogNotice;
+  int mobileTabIndex = 0;
+  Set<String> _gamePlatformFilter = <String>{};
+  bool _gamePlatformFilterCustomized = false;
   List<GameProfileModel> gameCatalog = const [];
 
   bool isScanning = false;
@@ -158,6 +167,9 @@ class AppController extends ChangeNotifier {
     switch (event) {
       case InitStateEvent():
         initialized = true;
+        platformName = event.platform;
+        capabilities = event.capabilities;
+        gameCatalogMeta = event.gameCatalogMeta;
         isLoggedIn = event.isLoggedIn;
         activeAccount = event.account;
         appVersion = event.appVersion;
@@ -175,6 +187,7 @@ class AppController extends ChangeNotifier {
         startupEnabled = event.startupEnabled;
         if (event.gameCatalog.isNotEmpty) {
           gameCatalog = event.gameCatalog;
+          _syncSelectedGameAfterCatalogChange();
         }
         _updateTunnelState(event.tunnelState);
         selectedServer ??= bestServer(servers);
@@ -186,6 +199,17 @@ class AppController extends ChangeNotifier {
             checkForUpdates(manual: false);
           });
         }
+        if (enablePolling) {
+          unawaited(refreshGameCatalog(force: false));
+        }
+      case GameCatalogUpdatedEvent():
+        gameCatalogRefreshing = false;
+        gameCatalogMeta = event.meta;
+        if (event.gameCatalog.isNotEmpty) {
+          gameCatalog = event.gameCatalog;
+          _syncSelectedGameAfterCatalogChange();
+        }
+        gameCatalogNotice = event.notice;
       case ServiceHealthEvent():
         serviceHealth = ServiceHealth(healthy: event.healthy, error: event.error);
         if (event.healthy && repairPhase == ServiceRepairPhase.launching) {
@@ -958,6 +982,75 @@ class AppController extends ChangeNotifier {
     await _transport.send({
       'type': 'cancel_game_benchmark',
       'generation': cancelledGen,
+    });
+  }
+
+  void _syncSelectedGameAfterCatalogChange() {
+    if (gameCatalog.isEmpty) return;
+    final matchedGame =
+        gameCatalog.where((g) => g.id == selectedGameId).firstOrNull ?? gameCatalog.first;
+    selectedGameId = matchedGame.id;
+    if (matchedGame.servers.isNotEmpty) {
+      final matchedSrv =
+          matchedGame.servers.where((s) => s.id == selectedGameServerId).firstOrNull ??
+              matchedGame.servers.first;
+      selectedGameServerId = matchedSrv.id;
+    }
+  }
+
+  String get defaultGamePlatformTag => platformName == 'android' ? 'mobile' : 'pc';
+
+  Set<String> get activeGamePlatformFilter =>
+      (_gamePlatformFilterCustomized && _gamePlatformFilter.isNotEmpty)
+          ? _gamePlatformFilter
+          : <String>{defaultGamePlatformTag};
+
+  bool isGamePlatformSelected(String tag) => activeGamePlatformFilter.contains(tag);
+
+  bool get isGamePlatformFilterCustom =>
+      activeGamePlatformFilter.length != 1 ||
+      !activeGamePlatformFilter.contains(defaultGamePlatformTag);
+
+  void toggleGamePlatformFilter(String tag) {
+    final next = Set<String>.from(activeGamePlatformFilter);
+    if (next.contains(tag)) {
+      if (next.length <= 1) return; // Always keep at least 1 platform checked.
+      next.remove(tag);
+    } else {
+      next.add(tag);
+    }
+    _gamePlatformFilter = next;
+    _gamePlatformFilterCustomized = true;
+    notifyListeners();
+  }
+
+  void setMobileTab(int index) {
+    final clamped = index.clamp(0, 3);
+    if (mobileTabIndex == clamped) return;
+    mobileTabIndex = clamped;
+    notifyListeners();
+  }
+
+  Future<void> refreshGameCatalog({bool force = true}) async {
+    if (force) {
+      gameCatalogRefreshing = true;
+      gameCatalogNotice = null;
+      notifyListeners();
+    }
+    await _transport.send({
+      'type': 'refresh_game_catalog',
+      'force': force,
+    });
+  }
+
+  Future<void> importConfContent({
+    required String kind,
+    required String content,
+  }) async {
+    await _transport.send({
+      'type': 'import_conf_content',
+      'kind': kind,
+      'content': content,
     });
   }
 

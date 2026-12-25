@@ -1,0 +1,141 @@
+name: Android Build
+
+on:
+  push:
+    branches: [master]
+    tags:
+      - 'v*-android*'
+  pull_request:
+    paths:
+      - 'games-catalog.json'
+      - 'version-android.json'
+      - 'rust/**'
+      - 'flutter/**'
+      - '.github/workflows/android-build.yml'
+  workflow_dispatch:
+
+jobs:
+  validate-and-build-android:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      CARGO_TERM_COLOR: always
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK & NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK components
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+
+      - name: Install Rust targets & cargo-ndk
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Validate JSON manifests
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run catalog & manifest checks
+        run: |
+          python - <<'PY'
+          import json, pathlib
+          cat = json.loads(pathlib.Path('games-catalog.json').read_text(encoding='utf-8'))
+          assert cat.get('schema_version') == 1, 'schema_version must be 1'
+          assert isinstance(cat.get('games'), list) and len(cat['games']) > 0, 'games must be non-empty list'
+          schema_path = pathlib.Path('specs/001-android-port-game-catalog/contracts/games-catalog.schema.json')
+          if schema_path.exists():
+              import subprocess, sys
+              subprocess.check_call([sys.executable, '-m', 'pip', 'install', '--quiet', 'jsonschema'])
+              import jsonschema
+              jsonschema.validate(cat, json.loads(schema_path.read_text(encoding='utf-8')))
+          ver = json.loads(pathlib.Path('version-android.json').read_text(encoding='utf-8'))
+          assert ver.get('version') and ver.get('download_url'), 'version-android.json missing required fields'
+          print('JSON manifests valid')
+          PY
+
+      - name: Run Rust workspace tests
+        run: cargo test --manifest-path rust/Cargo.toml -p freeton-core -p freeton-engine -p freeton-android
+
+      - name: Run Flutter analyze & tests
+        working-directory: flutter
+        run: |
+          flutter pub get
+          flutter analyze --no-fatal-infos
+          flutter test
+
+      - name: Build libfreeton_android.so
+        working-directory: rust
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
+        run: |
+          cargo ndk -t arm64-v8a -t armeabi-v7a \
+            -o ../flutter/android/app/src/main/jniLibs \
+            build --release -p freeton-android
+
+      - name: Build Android release APK
+        working-directory: flutter
+        run: flutter build apk --release --target-platform android-arm64,android-arm
+
+      - name: Run Kotlin unit tests
+        working-directory: flutter/android
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest --no-daemon
+
+      - name: Generate SHA-256 checksum
+        run: |
+          mkdir -p dist/android
+          cp flutter/build/app/outputs/flutter-apk/app-release.apk dist/android/FreetonVPN-android-release.apk
+          cd dist/android && sha256sum FreetonVPN-android-release.apk > FreetonVPN-android-release.apk.sha256
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FreetonVPN-android-release
+          path: |
+            dist/android/FreetonVPN-android-release.apk
+            dist/android/FreetonVPN-android-release.apk.sha256
+
+      - name: Publish GitHub Prerelease
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          prerelease: true
+          name: "Freeton VPN ${{ github.ref_name }}"
+          body: |
+            ## Freeton VPN Android (Preview)
+
+            Bản phát hành thử nghiệm Android đầu tiên của **Freeton VPN v3.4.0** (`${{ github.ref_name }}`).
+
+            ### Điểm nổi bật
+            - Kết nối nhanh **Cloudflare WARP** 1 chạm (không cần tài khoản) và **Proton VPN Free** (hỗ trợ 2FA + CAPTCHA trong ứng dụng).
+            - Thanh điều hướng dưới cùng 4 tab (**Kết nối**, **Máy chủ**, **Game Mode**, **Cài đặt**), hiệu ứng Material 3 đầy đủ, tự tạm dừng địa cầu 3D khi chạy nền.
+            - Xác minh thực tế bắt tay WireGuard + DNS qua đường hầm trước khi báo **Đã kết nối**.
+            - Danh mục Game Mode động dùng chung với PC qua `games-catalog.json`, hỗ trợ nút lọc **PC / Mobile** và thẻ biểu tượng nền tảng cạnh tên game.
+
+            ### Cài đặt & kiểm tra toàn vẹn
+            - Yêu cầu **Android 10+ (API 29+)**, không cần root (`arm64-v8a` & `armeabi-v7a`).
+            - Tải `FreetonVPN-android-release.apk` và đối chiếu checksum trong `FreetonVPN-android-release.apk.sha256`.
+          files: |
+            dist/android/FreetonVPN-android-release.apk
+            dist/android/FreetonVPN-android-release.apk.sha256

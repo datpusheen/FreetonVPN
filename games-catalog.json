@@ -1,0 +1,291 @@
+{
+  "schema_version": 1,
+  "revision": 1,
+  "updated_at": "2026-12-25",
+  "games": [
+    {
+      "id": "valorant",
+      "display_name": "VALORANT",
+      "platforms": ["pc"],
+      "icon_url": null,
+      "servers": [
+        {
+          "id": "ap-hongkong",
+          "display_name": "Hong Kong",
+          "region": "asia",
+          "probe_host": "dynamodb.ap-east-1.amazonaws.com",
+          "probe_port": 80,
+          "protocol": "http_keep_alive",
+          "latitude": 22.32,
+          "longitude": 114.17
+        },
+        {
+          "id": "ap-singapore",
+          "display_name": "Singapore",
+          "region": "asia",
+          "probe_host": "dynamodb.ap-southeast-1.amazonaws.com",
+          "probe_port": 80,
+          "protocol": "http_keep_alive",
+          "latitude": 1.35,
+          "longitude": 103.82
+        },
+        {
+          "id": "ap-tokyo",
+          "display_name": "Tokyo",
+          "region": "asia",
+          "probe_host": "dynamodb.ap-northeast-1.amazonaws.com",
+          "probe_port": 80,
+          "protocol": "http_keep_alive",
+          "latitude": 35.68,
+          "longitude": 139.69
+        },
+        {
+          "id": "ap-mumbai",
+          "display_name": "Mumbai",
+          "region": "asia",
+          "probe_host": "dynamodb.ap-south-1.amazonaws.com",
+          "probe_port": 80,
+          "protocol": "http_keep_alive",
+          "latitude": 19.08,
+          "longitude": 72.88
+        },
+        {
+          "id": "ap-sydney",
+          "display_name": "Sydney",
+          "region": "asia",
+          "probe_host": "dynamodb.ap-southeast-2.amazonaws.com",
+          "probe_port": 80,
+          "protocol": "http_keep_alive",
+          "latitude": -33.87,
+          "longitude": 151.21
+        },
+        {
+          "id": "kr-seoul",
+          "display_name": "Seoul",
+          "region": "asia",
+          "probe_host": "dynamodb.ap-northeast-2.amazonaws.com",
+          "probe_port": 80,
+          "protocol": "http_keep_alive",
+          "latitude": 37.57,
+          "longitude": 126.98
+        },
+        {
+          "id": "eu-frankfurt",
+          "display_name": "Frankfurt",
+          "region": "europe",
+          "probe_host": "dynamodb.eu-central-1.amazonaws.com",
+          "probe_port": 80,
+          "protocol": "http_keep_alive",
+          "latitude": 50.11,
+          "longitude": 8.68
+        },
+        {
+          "id": "eu-london",
+          "display_name": "London",
+          "region": "europe",
+          "probe_host": "dynamodb.eu-west-2.amazonaws.com",
+          "probe_port": 80,
+          "protocol": "http_keep_alive",
+          "latitude": 51.51,
+          "longitude": -0.13
+        },
+        {
+          "id": "eu-paris",
+          "display_name": "Paris",
+          "region": "europe",
+          "probe_host": "dynamodb.eu-west-3.amazonaws.com",
+          "probe_port": 80,
+          "protocol": "http_keep_alive",
+          "latitude": 48.86,
+          "longitude": 2.35
+        },
+        {
+          "id": "eu-stockholm",
+          "display_name": "Stockholm",
+          "region": "europe",
+          "probe_host": "dynamodb.eu-north-1.amazonaws.com",
+          "probe_port": 80,
+          "protocol": "http_keep_alive",
+          "latitude": 59.33,
+          "longitude": 18.07
+        },
+        {
+          "id": "na-oregon",
+          "display_name": "US West (Oregon)",
+          "region": "americas",
+          "probe_host": "dynamodb.us-west-2.amazonaws.com",
+          "probe_port": 80,
+          "protocol": "http_keep_alive",
+          "latitude": 45.84,
+          "longitude": -119.70
+        },
+        {
+          "id": "na-virginia",
+          "display_name": "US East (Virginia)",
+          "region": "americas",
+          "probe_host": "dynamodb.us-east-1.amazonaws.com",
+          "probe_port": 80,
+          "protocol": "http_keep_alive",
+          "latitude": 39.04,
+          "longitude": -77.49
+        },
+        {
+          "id": "br-saopaulo",
+          "display_name": "São Paulo",
+          "region": "americas",
+          "probe_host": "dynamodb.sa-east-1.amazonaws.com",
+          "probe_port": 80,
+          "protocol": "http_keep_alive",
+          "latitude": -23.55,
+          "longitude": -46.63
+        }
+      ]
+    },
+    {
+      "id": "minecraft",
+      "display_name": "Minecraft",
+      "platforms": ["pc", "mobile"],
+      "icon_url": null,
+      "servers": [
+        {
+          "id": "mc-hypixel",
+          "display_name": "Hypixel (US)",
+          "region": "americas",
+          "probe_host": "mc.hypixel.net",
+          "probe_port": 25565,
+          "protocol": "minecraft_slp",
+          "latitude": 41.88,
+          "longitude": -87.63
+        }
+      ]
+    },
+    {
+      "id": "roblox",
+      "display_name": "Roblox",
+      "platforms": ["pc", "mobile"],
+      "icon_url": null,
+      "servers": [
+        {
+          "id": "rb-singapore",
+          "display_name": "Singapore",
+          "region": "asia",
+          "probe_host": "dynamodb.ap-southeast-1.amazonaws.com",
+          "probe_port": 80,
+          "protocol": "http_keep_alive",
+          "latitude": 1.35,
+          "longitude": 103.82
+        },
+        {
+          "id": "rb-hongkong",
+          "display_name": "Hong Kong",
+          "region": "asia",
+          "probe_host": "dynamodb.ap-east-1.amazonaws.com",
+          "probe_port": 80,
+          "protocol": "http_keep_alive",
+          "latitude": 22.32,
+          "longitude": 114.17
+        },
+        {
+          "id": "rb-tokyo",
+          "display_name": "Tokyo",
+          "region": "asia",
+          "probe_host": "dynamodb.ap-northeast-1.amazonaws.com",
+          "probe_port": 80,
+          "protocol": "http_keep_alive",
+          "latitude": 35.68,
+          "longitude": 139.69
+        },
+        {
+          "id": "rb-mumbai",
+          "display_name": "Mumbai",
+          "region": "asia",
+          "probe_host": "dynamodb.ap-south-1.amazonaws.com",
+          "probe_port": 80,
+          "protocol": "http_keep_alive",
+          "latitude": 19.08,
+          "longitude": 72.88
+        },
+        {
+          "id": "rb-sydney",
+          "display_name": "Sydney",
+          "region": "asia",
+          "probe_host": "dynamodb.ap-southeast-2.amazonaws.com",
+          "probe_port": 80,
+          "protocol": "http_keep_alive",
+          "latitude": -33.87,
+          "longitude": 151.21
+        },
+        {
+          "id": "rb-frankfurt",
+          "display_name": "Frankfurt",
+          "region": "europe",
+          "probe_host": "dynamodb.eu-central-1.amazonaws.com",
+          "probe_port": 80,
+          "protocol": "http_keep_alive",
+          "latitude": 50.11,
+          "longitude": 8.68
+        },
+        {
+          "id": "rb-london",
+          "display_name": "London",
+          "region": "europe",
+          "probe_host": "dynamodb.eu-west-2.amazonaws.com",
+          "probe_port": 80,
+          "protocol": "http_keep_alive",
+          "latitude": 51.51,
+          "longitude": -0.13
+        },
+        {
+          "id": "rb-paris",
+          "display_name": "Paris",
+          "region": "europe",
+          "probe_host": "dynamodb.eu-west-3.amazonaws.com",
+          "probe_port": 80,
+          "protocol": "http_keep_alive",
+          "latitude": 48.86,
+          "longitude": 2.35
+        },
+        {
+          "id": "rb-stockholm",
+          "display_name": "Stockholm",
+          "region": "europe",
+          "probe_host": "dynamodb.eu-north-1.amazonaws.com",
+          "probe_port": 80,
+          "protocol": "http_keep_alive",
+          "latitude": 59.33,
+          "longitude": 18.07
+        },
+        {
+          "id": "rb-us-west",
+          "display_name": "US West (Oregon)",
+          "region": "americas",
+          "probe_host": "dynamodb.us-west-2.amazonaws.com",
+          "probe_port": 80,
+          "protocol": "http_keep_alive",
+          "latitude": 45.84,
+          "longitude": -119.70
+        },
+        {
+          "id": "rb-us-east",
+          "display_name": "US East (Virginia)",
+          "region": "americas",
+          "probe_host": "dynamodb.us-east-1.amazonaws.com",
+          "probe_port": 80,
+          "protocol": "http_keep_alive",
+          "latitude": 39.04,
+          "longitude": -77.49
+        },
+        {
+          "id": "rb-saopaulo",
+          "display_name": "São Paulo",
+          "region": "americas",
+          "probe_host": "dynamodb.sa-east-1.amazonaws.com",
+          "probe_port": 80,
+          "protocol": "http_keep_alive",
+          "latitude": -23.55,
+          "longitude": -46.63
+        }
+      ]
+    }
+  ]
+}

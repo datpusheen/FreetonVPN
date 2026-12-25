@@ -1,17 +1,22 @@
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
+#[cfg(any(target_os = "windows", test))]
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
+#[cfg(target_os = "windows")]
 use windows::core::{PCWSTR, PWSTR};
+#[cfg(target_os = "windows")]
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_NOT_FOUND, WIN32_ERROR};
+#[cfg(target_os = "windows")]
 use windows::Win32::Security::Credentials::{
     CredDeleteW, CredFree, CredReadW, CredWriteW, CREDENTIALW, CRED_FLAGS, CRED_PERSIST_ENTERPRISE,
     CRED_TYPE_GENERIC,
 };
+#[cfg(target_os = "windows")]
 use windows::Win32::System::Registry::{
     RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY,
     HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_DWORD, REG_SZ, REG_VALUE_TYPE,
@@ -70,6 +75,7 @@ pub fn parse_dwm_abgr(dword: u32) -> (u8, u8, u8) {
 }
 
 /// Reads the user's Windows accent color `(r, g, b)` from `HKCU\Software\Microsoft\Windows\DWM\AccentColor`.
+#[cfg(target_os = "windows")]
 pub fn read_windows_accent_color() -> Option<(u8, u8, u8)> {
     read_reg_dword_in(WINDOWS_DWM_REG_KEY, "AccentColor").map(parse_dwm_abgr)
 }
@@ -96,6 +102,7 @@ pub fn normalize_iso_country_code(raw: &str) -> Option<String> {
 }
 
 /// Reads the user's configured Windows region ISO alpha-2 country code offline from HKCU.
+#[cfg(target_os = "windows")]
 pub fn read_windows_geo_country_code() -> Option<String> {
     read_reg_sz_in(WINDOWS_GEO_REG_KEY, WINDOWS_GEO_NAME_VALUE)
         .and_then(|raw| normalize_iso_country_code(&raw))
@@ -437,12 +444,14 @@ pub trait CredentialStore: Send + Sync {
     }
 }
 
+#[cfg(any(target_os = "windows", test))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RawCredential {
     username: Option<String>,
     secret: String,
 }
 
+#[cfg(any(target_os = "windows", test))]
 trait RawCredentialBackend: Send + Sync {
     fn read_target(&self, target: &str) -> Result<Option<RawCredential>, StorageError>;
     fn write_target(&self, target: &str, username: &str, secret: &str) -> Result<(), StorageError>;
@@ -451,10 +460,12 @@ trait RawCredentialBackend: Send + Sync {
 
 /// Implements Python `keyring.backends.Windows.WinVaultKeyring` exact target naming & relocation:
 /// primary writes go under `service`, and colliding distinct `username` entries relocate to `{username}@{service}`.
+#[cfg(any(target_os = "windows", test))]
 struct WinVaultAdapter<B: RawCredentialBackend> {
     backend: B,
 }
 
+#[cfg(any(target_os = "windows", test))]
 impl<B: RawCredentialBackend> WinVaultAdapter<B> {
     fn compound_name(username: &str, service: &str) -> String {
         format!("{username}@{service}")
@@ -516,8 +527,10 @@ impl<B: RawCredentialBackend> WinVaultAdapter<B> {
     }
 }
 
+#[cfg(target_os = "windows")]
 struct Win32CredBackend;
 
+#[cfg(target_os = "windows")]
 impl RawCredentialBackend for Win32CredBackend {
     fn read_target(&self, target: &str) -> Result<Option<RawCredential>, StorageError> {
         let target_w = to_wide_nul(target);
@@ -618,18 +631,21 @@ impl RawCredentialBackend for Win32CredBackend {
 }
 
 /// Windows Credential Manager backed store compatible with Python `keyring.backends.Windows.WinVaultKeyring`.
+#[cfg(target_os = "windows")]
 pub struct WindowsCredentialStore {
     inner: WinVaultAdapter<Win32CredBackend>,
     /// Guards multi-step read-relocate-write cycles across concurrent callers in this process.
     write_lock: Mutex<()>,
 }
 
+#[cfg(target_os = "windows")]
 impl Default for WindowsCredentialStore {
     fn default() -> Self {
         Self::new()
     }
 }
 
+#[cfg(target_os = "windows")]
 impl WindowsCredentialStore {
     pub fn new() -> Self {
         Self {
@@ -641,6 +657,7 @@ impl WindowsCredentialStore {
     }
 }
 
+#[cfg(target_os = "windows")]
 impl CredentialStore for WindowsCredentialStore {
     fn get_password(&self, service: &str, username: &str) -> Result<Option<String>, StorageError> {
         let _guard = self
@@ -743,8 +760,10 @@ impl ServerCacheManager {
 }
 
 /// Manages Windows user logon auto-start via `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
+#[cfg(target_os = "windows")]
 pub struct StartupManager;
 
+#[cfg(target_os = "windows")]
 impl StartupManager {
     /// Returns `true` when `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\FreetonVPN` has a non-empty value.
     pub fn is_enabled() -> bool {
@@ -829,8 +848,10 @@ impl StartupManager {
     }
 }
 
+#[cfg(target_os = "windows")]
 struct RegKeyGuard(HKEY);
 
+#[cfg(target_os = "windows")]
 impl Drop for RegKeyGuard {
     fn drop(&mut self) {
         if !self.0.is_invalid() {
@@ -842,6 +863,7 @@ impl Drop for RegKeyGuard {
     }
 }
 
+#[cfg(target_os = "windows")]
 fn read_reg_sz_in(subkey: &str, value_name: &str) -> Option<String> {
     let subkey_w = to_wide_nul(subkey);
     let value_w = to_wide_nul(value_name);
@@ -898,6 +920,7 @@ fn read_reg_sz_in(subkey: &str, value_name: &str) -> Option<String> {
     decode_reg_sz(&buf[..byte_len as usize])
 }
 
+#[cfg(target_os = "windows")]
 fn read_reg_dword_in(subkey: &str, value_name: &str) -> Option<u32> {
     let subkey_w = to_wide_nul(subkey);
     let value_w = to_wide_nul(value_name);
@@ -941,10 +964,12 @@ fn read_reg_dword_in(subkey: &str, value_name: &str) -> Option<u32> {
     Some(dword_val)
 }
 
+#[cfg(target_os = "windows")]
 fn to_wide_nul(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(Some(0)).collect()
 }
 
+#[cfg(target_os = "windows")]
 unsafe fn pwstr_to_string(ptr: PWSTR) -> Option<String> {
     if ptr.is_null() {
         return None;
@@ -957,10 +982,12 @@ unsafe fn pwstr_to_string(ptr: PWSTR) -> Option<String> {
     Some(String::from_utf16_lossy(slice))
 }
 
+#[cfg(any(target_os = "windows", test))]
 fn encode_credential_blob_utf16(value: &str) -> Vec<u8> {
     value.encode_utf16().flat_map(u16::to_le_bytes).collect()
 }
 
+#[cfg(any(target_os = "windows", test))]
 fn le_bytes_to_u16_words(bytes: &[u8]) -> impl Iterator<Item = u16> + '_ {
     bytes
         .as_chunks::<2>()
@@ -970,6 +997,7 @@ fn le_bytes_to_u16_words(bytes: &[u8]) -> impl Iterator<Item = u16> + '_ {
         .map(u16::from_le_bytes)
 }
 
+#[cfg(any(target_os = "windows", test))]
 fn decode_credential_blob(bytes: &[u8]) -> Result<String, StorageError> {
     if bytes.is_empty() {
         return Ok(String::new());
@@ -987,6 +1015,7 @@ fn decode_credential_blob(bytes: &[u8]) -> Result<String, StorageError> {
         .map_err(|err| StorageError::Credential(format!("Invalid credential blob encoding: {err}")))
 }
 
+#[cfg(any(target_os = "windows", test))]
 fn decode_reg_sz(bytes: &[u8]) -> Option<String> {
     let words: Vec<u16> = le_bytes_to_u16_words(bytes)
         .take_while(|&w| w != 0)
@@ -1253,6 +1282,7 @@ mod tests {
         assert!(cfg.has_usable_key_at(1_000, 60));
         assert!(!cfg.needs_key_refresh_at(1_000, 7_200));
 
+        #[cfg(target_os = "windows")]
         assert_eq!(
             StartupManager::format_run_command(Path::new(
                 r"C:\Program Files\FreetonVPN\FreetonVPN.exe"
@@ -1298,6 +1328,7 @@ mod tests {
         assert_eq!(normalize_iso_country_code(""), None);
         assert_eq!(normalize_iso_country_code("VNM"), None);
         assert_eq!(normalize_iso_country_code("12"), None);
+        #[cfg(target_os = "windows")]
         if let Some(code) = read_windows_geo_country_code() {
             assert_eq!(code.len(), 2);
             assert!(code.chars().all(|c| c.is_ascii_uppercase()));

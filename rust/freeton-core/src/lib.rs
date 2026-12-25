@@ -1,4 +1,5 @@
 pub mod api;
+pub mod game_catalog;
 pub mod game_mode;
 pub mod logging;
 pub mod ping;

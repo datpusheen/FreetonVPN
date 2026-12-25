@@ -8,9 +8,14 @@ import 'package:freeton_flutter/ui/motion.dart';
 typedef SettingsSheet = SettingsScreen;
 
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key, required this.controller});
+  const SettingsScreen({
+    super.key,
+    required this.controller,
+    this.embeddedInTab = false,
+  });
 
   final AppController controller;
+  final bool embeddedInTab;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -89,7 +94,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         final message = ctrl.settingsNotice ?? 'Đã lưu & áp dụng cài đặt!';
         final messenger = ScaffoldMessenger.maybeOf(context);
         ctrl.clearSettingsNotice();
-        if (Navigator.canPop(context)) {
+        if (!widget.embeddedInTab && Navigator.canPop(context)) {
           Navigator.pop(context);
         }
         messenger
@@ -185,7 +190,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               children: [
                 Row(
                   children: [
-                    if (Navigator.canPop(context))
+                    if (!widget.embeddedInTab && Navigator.canPop(context))
                       IconButton(
                         onPressed: () => Navigator.pop(context),
                         icon: const Icon(Icons.arrow_back_rounded),
@@ -303,26 +308,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 ),
                               ],
                             ),
-                            const SizedBox(height: 8),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: FilledButton.tonalIcon(
-                                    onPressed: ctrl.openRealtimeLogCli,
-                                    icon: const Icon(Icons.terminal_rounded, size: 16),
-                                    label: const Text('Log Realtime (CLI)'),
+                            if (ctrl.capabilities.windowControls) ...[
+                              const SizedBox(height: 8),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: FilledButton.tonalIcon(
+                                      onPressed: ctrl.openRealtimeLogCli,
+                                      icon: const Icon(Icons.terminal_rounded, size: 16),
+                                      label: const Text('Log Realtime (CLI)'),
+                                    ),
                                   ),
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: OutlinedButton.icon(
-                                    onPressed: ctrl.openLogFolder,
-                                    icon: const Icon(Icons.folder_open_rounded, size: 16),
-                                    label: const Text('Mở thư mục Log'),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: OutlinedButton.icon(
+                                      onPressed: ctrl.openLogFolder,
+                                      icon: const Icon(Icons.folder_open_rounded, size: 16),
+                                      label: const Text('Mở thư mục Log'),
+                                    ),
                                   ),
-                                ),
-                              ],
-                            ),
+                                ],
+                              ),
+                            ],
                             if (ctrl.selectedServer != null) ...[
                               const SizedBox(height: 8),
                               OutlinedButton.icon(
@@ -355,17 +362,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         icon: Icons.settings_rounded,
                         title: 'CÀI ĐẶT ỨNG DỤNG',
                         children: [
-                          SwitchListTile(
-                            contentPadding: EdgeInsets.zero,
-                            title: const Text('Khởi động cùng Windows (Startup)'),
-                            value: _startupDraft,
-                            onChanged: (v) {
-                              setState(() {
-                                _startupDraft = v;
-                                _startupDirty = true;
-                              });
-                            },
-                          ),
+                          if (ctrl.capabilities.windowsStartup)
+                            SwitchListTile(
+                              contentPadding: EdgeInsets.zero,
+                              title: const Text('Khởi động cùng Windows (Startup)'),
+                              value: _startupDraft,
+                              onChanged: (v) {
+                                setState(() {
+                                  _startupDraft = v;
+                                  _startupDirty = true;
+                                });
+                              },
+                            ),
                           SwitchListTile(
                             contentPadding: EdgeInsets.zero,
                             title: const Text('Hiệu ứng chuyển động (Animations)'),
@@ -391,7 +399,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               final selected = _draft.uiTheme == mode;
                               return ChoiceChip(
                                 selected: selected,
-                                label: Text(mode.label),
+                                label: Text(
+                                  mode == FreetonThemeMode.system && !ctrl.capabilities.windowControls
+                                      ? 'Hệ thống'
+                                      : mode.label,
+                                ),
                                 avatar: CircleAvatar(backgroundColor: swatch, radius: 7),
                                 visualDensity: VisualDensity.compact,
                                 onSelected: (_) {
@@ -424,14 +436,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: FilledButton.tonalIcon(
-                                  onPressed: () => showServiceRepairDialog(context, ctrl),
-                                  icon: const Icon(Icons.build_rounded, size: 16),
-                                  label: const Text('Sửa dịch vụ VPN'),
+                              if (ctrl.capabilities.serviceRepair) ...[
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: FilledButton.tonalIcon(
+                                    onPressed: () => showServiceRepairDialog(context, ctrl),
+                                    icon: const Icon(Icons.build_rounded, size: 16),
+                                    label: const Text('Sửa dịch vụ VPN'),
+                                  ),
                                 ),
-                              ),
+                              ],
                             ],
                           ),
                           if (ctrl.updateCheckMessage != null) ...[
@@ -445,45 +459,47 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ],
                         ],
                       ),
-                      const SizedBox(height: 8),
-                      _sectionCard(
-                        context,
-                        icon: Icons.build_rounded,
-                        title: 'DỊCH VỤ NỀN WIREGUARD',
-                        children: [
-                          Text(
-                            ctrl.serviceHealth.healthy
-                                ? '● FreetonVPNService: Đang hoạt động'
-                                : '⚠ FreetonVPNService: Chưa sẵn sàng',
-                            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                  color: ctrl.serviceHealth.healthy
-                                      ? extra.success
-                                      : extra.warning,
-                                  fontWeight: FontWeight.w700,
+                      if (ctrl.capabilities.serviceRepair) ...[
+                        const SizedBox(height: 8),
+                        _sectionCard(
+                          context,
+                          icon: Icons.build_rounded,
+                          title: 'DỊCH VỤ NỀN WIREGUARD',
+                          children: [
+                            Text(
+                              ctrl.serviceHealth.healthy
+                                  ? '● FreetonVPNService: Đang hoạt động'
+                                  : '⚠ FreetonVPNService: Chưa sẵn sàng',
+                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    color: ctrl.serviceHealth.healthy
+                                        ? extra.success
+                                        : extra.warning,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                            ),
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: FilledButton.tonalIcon(
+                                    onPressed: ctrl.repairPhase == ServiceRepairPhase.launching
+                                        ? null
+                                        : () => showServiceRepairDialog(context, ctrl),
+                                    icon: const Icon(Icons.build_rounded, size: 16),
+                                    label: const Text('Sửa dịch vụ (UAC)'),
+                                  ),
                                 ),
-                          ),
-                          const SizedBox(height: 8),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: FilledButton.tonalIcon(
-                                  onPressed: ctrl.repairPhase == ServiceRepairPhase.launching
-                                      ? null
-                                      : () => showServiceRepairDialog(context, ctrl),
-                                  icon: const Icon(Icons.build_rounded, size: 16),
-                                  label: const Text('Sửa dịch vụ (UAC)'),
+                                const SizedBox(width: 8),
+                                OutlinedButton.icon(
+                                  onPressed: ctrl.refreshStatus,
+                                  icon: const Icon(Icons.refresh_rounded, size: 16),
+                                  label: const Text('Kiểm tra'),
                                 ),
-                              ),
-                              const SizedBox(width: 8),
-                              OutlinedButton.icon(
-                                onPressed: ctrl.refreshStatus,
-                                icon: const Icon(Icons.refresh_rounded, size: 16),
-                                label: const Text('Kiểm tra'),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ],
                       const SizedBox(height: 8),
                       _sectionCard(
                         context,
@@ -529,6 +545,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               ),
                             ],
                           ),
+                          const SizedBox(height: 8),
+                          OutlinedButton.icon(
+                            onPressed: (ctrl.selectedServer == null || ctrl.exportingConf)
+                                ? null
+                                : () => ctrl.exportWgConf(ctrl.selectedServer!),
+                            icon: const Icon(Icons.download_rounded, size: 16),
+                            label: Text(
+                              ctrl.exportingConf
+                                  ? 'Đang xuất...'
+                                  : ctrl.selectedServer != null
+                                      ? 'Xuất file .conf (${ctrl.selectedServer!.name})'
+                                      : 'Xuất file .conf',
+                            ),
+                          ),
+                          if (ctrl.exportNotice != null) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              ctrl.exportNotice!,
+                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                            ),
+                          ],
                           const SizedBox(height: 10),
                           Text(
                             'WIREGUARD PRIVATE KEY',
@@ -618,16 +657,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 const SizedBox(height: 10),
                 Row(
                   children: [
-                    Expanded(
-                      flex: 2,
-                      child: OutlinedButton(
-                        onPressed: () {
-                          if (Navigator.canPop(context)) Navigator.pop(context);
-                        },
-                        child: const Text('Đóng'),
+                    if (!widget.embeddedInTab) ...[
+                      Expanded(
+                        flex: 2,
+                        child: OutlinedButton(
+                          onPressed: () {
+                            if (Navigator.canPop(context)) Navigator.pop(context);
+                          },
+                          child: const Text('Đóng'),
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
+                      const SizedBox(width: 8),
+                    ],
                     Expanded(
                       flex: 3,
                       child: FilledButton.icon(

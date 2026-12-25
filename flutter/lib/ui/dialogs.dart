@@ -455,6 +455,59 @@ class _UpdateDialog extends StatelessWidget {
                             }).toList(),
                     ),
                   ),
+                  if (!controller.capabilities.autoInstallUpdate && info.hasValidSha256) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: scheme.surfaceContainer,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'MÃ XÁC THỰC SHA-256',
+                                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                                        color: scheme.onSurfaceVariant,
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 10,
+                                      ),
+                                ),
+                                const SizedBox(height: 2),
+                                SelectableText(
+                                  info.sha256,
+                                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                        fontFamily: 'monospace',
+                                        fontSize: 10,
+                                        color: scheme.onSurfaceVariant,
+                                      ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Sao chép SHA-256',
+                            visualDensity: VisualDensity.compact,
+                            icon: Icon(
+                              Icons.copy_rounded,
+                              size: 16,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                            onPressed: () {
+                              Clipboard.setData(ClipboardData(text: info.sha256));
+                              ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                                const SnackBar(content: Text('Đã sao chép mã SHA-256.')),
+                              );
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   if (downloading) ...[
                     const SizedBox(height: 12),
                     AnimatedProgressBar(
@@ -511,12 +564,26 @@ class _UpdateDialog extends StatelessWidget {
                 child: const Text('Để sau'),
               ),
               FilledButton.icon(
-                onPressed: () => controller.downloadUpdate(info),
+                onPressed: () {
+                  if (controller.capabilities.autoInstallUpdate) {
+                    controller.downloadUpdate(info);
+                  } else {
+                    controller.openUrl(info.downloadUrl);
+                    controller.dismissUpdateDialog();
+                    Navigator.of(context).pop();
+                  }
+                },
                 icon: Icon(
-                  info.hasValidSha256 ? Icons.download_rounded : Icons.open_in_new_rounded,
+                  controller.capabilities.autoInstallUpdate && info.hasValidSha256
+                      ? Icons.download_rounded
+                      : Icons.open_in_new_rounded,
                   size: 16,
                 ),
-                label: Text(info.hasValidSha256 ? 'Cập nhật ngay' : 'Mở trang tải'),
+                label: Text(
+                  controller.capabilities.autoInstallUpdate && info.hasValidSha256
+                      ? 'Cập nhật ngay'
+                      : 'Tải bản mới',
+                ),
               ),
             ],
           ],

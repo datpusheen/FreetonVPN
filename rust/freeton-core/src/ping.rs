@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
+#[cfg(target_os = "windows")]
 use windows::Win32::Foundation::HANDLE;
+#[cfg(target_os = "windows")]
 use windows::Win32::NetworkManagement::IpHelper::{
     IcmpCloseHandle, IcmpCreateFile, IcmpSendEcho, ICMP_ECHO_REPLY, IP_SUCCESS,
 };
@@ -172,14 +174,17 @@ pub fn sort_and_filter_servers(
     (best, filtered)
 }
 
+#[cfg(target_os = "windows")]
 struct IcmpHandle(HANDLE);
 
+#[cfg(target_os = "windows")]
 impl Drop for IcmpHandle {
     fn drop(&mut self) {
         let _ = unsafe { IcmpCloseHandle(self.0) };
     }
 }
 
+#[cfg(target_os = "windows")]
 fn icmp_echo_ipv4(addr: Ipv4Addr, timeout_ms: u32) -> Option<f64> {
     let handle = IcmpHandle(unsafe { IcmpCreateFile() }.ok()?);
     let dest_addr = u32::from_ne_bytes(addr.octets());
@@ -213,6 +218,96 @@ fn icmp_echo_ipv4(addr: Ipv4Addr, timeout_ms: u32) -> Option<f64> {
     } else {
         None
     }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn icmp_checksum(data: &[u8]) -> u16 {
+    let mut sum: u32 = 0;
+    let mut chunks = data.chunks_exact(2);
+    for chunk in &mut chunks {
+        sum = sum.wrapping_add(u32::from(u16::from_be_bytes([chunk[0], chunk[1]])));
+    }
+    if let Some(&last) = chunks.remainder().first() {
+        sum = sum.wrapping_add(u32::from(u16::from_be_bytes([last, 0])));
+    }
+    while (sum >> 16) != 0 {
+        sum = (sum & 0xFFFF) + (sum >> 16);
+    }
+    !(sum as u16)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn dgram_icmp_echo_ipv4(addr: Ipv4Addr, timeout_ms: u32) -> Option<f64> {
+    use socket2::{Domain, Protocol, SockAddr, Socket, Type};
+    use std::mem::MaybeUninit;
+    use std::net::SocketAddrV4;
+    use std::time::Instant;
+
+    let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::ICMPV4)).ok()?;
+    let timeout = Duration::from_millis(u64::from(timeout_ms.max(1)));
+    let _ = socket.set_read_timeout(Some(timeout));
+    let _ = socket.set_write_timeout(Some(timeout));
+
+    let echo_id: u16 = (std::process::id() as u16) ^ 0x4654;
+    let echo_seq: u16 = 1;
+    let mut packet = [0u8; 40];
+    packet[0] = 8; // ICMP Echo Request
+    packet[1] = 0; // code 0
+    packet[4..6].copy_from_slice(&echo_id.to_be_bytes());
+    packet[6..8].copy_from_slice(&echo_seq.to_be_bytes());
+    packet[8..40].copy_from_slice(b"FreetonPing0123456789abcdef01234");
+    let csum = icmp_checksum(&packet);
+    packet[2..4].copy_from_slice(&csum.to_be_bytes());
+
+    let dest = SockAddr::from(SocketAddrV4::new(addr, 0));
+    let started = Instant::now();
+    socket.send_to(&packet, &dest).ok()?;
+
+    let mut recv_buf = [MaybeUninit::<u8>::uninit(); 128];
+    let (n, _) = socket.recv_from(&mut recv_buf).ok()?;
+    let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+    if n < 8 {
+        return None;
+    }
+    // SAFETY: `recv_from` initialized the first `n` bytes of `recv_buf`.
+    let bytes = unsafe { std::slice::from_raw_parts(recv_buf.as_ptr().cast::<u8>(), n) };
+    // Non-privileged ICMP dgram sockets may include or omit the 20-byte IPv4 header depending on kernel.
+    let icmp_slice = if bytes[0] >> 4 == 4 && n >= 28 {
+        let ihl = ((bytes[0] & 0x0F) as usize) * 4;
+        if n < ihl + 8 {
+            return None;
+        }
+        &bytes[ihl..]
+    } else {
+        bytes
+    };
+    if icmp_slice[0] == 0 {
+        Some(elapsed_ms)
+    } else {
+        None
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn tcp_connect_rtt_fallback(addr: Ipv4Addr, timeout_ms: u32) -> Option<f64> {
+    use std::net::{SocketAddrV4, TcpStream};
+    use std::time::Instant;
+
+    let timeout = Duration::from_millis(u64::from(timeout_ms.max(1)));
+    let target = SocketAddr::V4(SocketAddrV4::new(addr, 443));
+    let started = Instant::now();
+    match TcpStream::connect_timeout(&target, timeout) {
+        Ok(_) => Some(started.elapsed().as_secs_f64() * 1000.0),
+        Err(err) if err.kind() == std::io::ErrorKind::ConnectionRefused => {
+            Some(started.elapsed().as_secs_f64() * 1000.0)
+        }
+        Err(_) => None,
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn icmp_echo_ipv4(addr: Ipv4Addr, timeout_ms: u32) -> Option<f64> {
+    dgram_icmp_echo_ipv4(addr, timeout_ms).or_else(|| tcp_connect_rtt_fallback(addr, timeout_ms))
 }
 
 /// Resolves `target` (IPv4 literal or DNS hostname via `tokio::net::lookup_host`) and sends a

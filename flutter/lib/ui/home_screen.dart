@@ -43,7 +43,7 @@ class HomeScreen extends StatelessWidget {
               StatusCard(controller: controller),
               MotionReveal(
                 enabled: controller.animationsEnabled,
-                visible: !controller.serviceHealth.healthy,
+                visible: controller.capabilities.serviceRepair && !controller.serviceHealth.healthy,
                 child: Padding(
                   padding: const EdgeInsets.only(top: 8),
                   child: Container(

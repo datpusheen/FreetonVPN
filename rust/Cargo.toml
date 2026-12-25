@@ -3,7 +3,9 @@ members = [
     "freeton-core",
     "freeton-service",
     "freeton-app",
+    "freeton-engine",
     "freeton-bridge",
+    "freeton-android",
 ]
 resolver = "2"
 

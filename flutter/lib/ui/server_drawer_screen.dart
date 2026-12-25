@@ -8,9 +8,16 @@ import 'package:freeton_flutter/theme/freeton_theme.dart';
 import 'package:freeton_flutter/ui/country_flag_badge.dart';
 
 class ServerDrawerScreen extends StatefulWidget {
-  const ServerDrawerScreen({super.key, required this.controller});
+  const ServerDrawerScreen({
+    super.key,
+    required this.controller,
+    this.embeddedInTab = false,
+    this.onConnectedNavigateHome,
+  });
 
   final AppController controller;
+  final bool embeddedInTab;
+  final VoidCallback? onConnectedNavigateHome;
 
   @override
   State<ServerDrawerScreen> createState() => _ServerDrawerScreenState();
@@ -106,15 +113,17 @@ class _ServerDrawerScreenState extends State<ServerDrawerScreen> {
               children: [
                 Row(
                   children: [
-                    IconButton(
-                      onPressed: () {
-                        if (Navigator.canPop(context)) Navigator.pop(context);
-                      },
-                      icon: const Icon(Icons.arrow_back_rounded),
-                      tooltip: 'Quay lại',
-                      visualDensity: VisualDensity.compact,
-                    ),
-                    const SizedBox(width: 4),
+                    if (!widget.embeddedInTab) ...[
+                      IconButton(
+                        onPressed: () {
+                          if (Navigator.canPop(context)) Navigator.pop(context);
+                        },
+                        icon: const Icon(Icons.arrow_back_rounded),
+                        tooltip: 'Quay lại',
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      const SizedBox(width: 4),
+                    ],
                     Expanded(
                       child: Text(
                         'Danh sách máy chủ',
@@ -261,7 +270,9 @@ class _ServerDrawerScreenState extends State<ServerDrawerScreen> {
                                 extra: extra,
                                 onTap: () {
                                   ctrl.selectAndConnect(srv);
-                                  if (Navigator.canPop(context)) {
+                                  if (widget.embeddedInTab) {
+                                    widget.onConnectedNavigateHome?.call();
+                                  } else if (Navigator.canPop(context)) {
                                     Navigator.pop(context);
                                   }
                                 },
