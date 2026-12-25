@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.7",
   "description": "Build-time crypto dependencies for Freeton Browser VPN",
-  "license": "UNLICENSED",
+  "license": "GPL-3.0-or-later",
   "dependencies": {
     "bcryptjs": "3.0.3",
     "openpgp": "6.3.2"

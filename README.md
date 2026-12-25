@@ -157,6 +157,12 @@ Mã nguồn bản **Android (Android 10+ / API 29+, không cần root)** dùng c
 - **Danh mục game JSON gắn nhãn nền tảng dùng chung:** cả PC và Android đọc chung [`games-catalog.json`](games-catalog.json) (nhãn `pc`, `mobile`, hoặc cả hai). Thêm game mới vào tệp JSON này sẽ tự động đồng bộ xuống đúng nền tảng mà **không cần cập nhật ứng dụng**.
 - **Đóng gói tách biệt:** Android dùng [`version-android.json`](version-android.json), build qua [`rust/scripts/build_android.ps1`](rust/scripts/build_android.ps1) hoặc GitHub Actions workflow [`.github/workflows/android-build.yml`](.github/workflows/android-build.yml) (xuất APK kèm `.sha256`).
 
+## Giấy phép
+
+Freeton VPN được phát hành theo giấy phép **GNU General Public License v3.0 hoặc mới hơn (`GPL-3.0-or-later`)** — xem toàn văn tại [`LICENSE`](LICENSE).
+
+Các thư viện và thành phần bên thứ ba đi kèm giữ nguyên giấy phép gốc của chúng (ví dụ: `wireguard-windows` theo MIT, `com.wireguard.android:tunnel` theo Apache-2.0, `openpgp` theo LGPL-3.0+, và tệp nhị phân dựng sẵn `wireguard.dll` theo WireGuardNT Prebuilt Binaries License).
+
 ## Tuyên bố pháp lý
 
 Freeton VPN là dự án mã nguồn mở độc lập, không thuộc sở hữu, không liên kết và không được ủy quyền hay tài trợ bởi Proton AG, Proton VPN hoặc Cloudflare. Phần mềm được cung cấp nguyên trạng (*as-is*).
