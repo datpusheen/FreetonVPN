@@ -16,8 +16,8 @@
     source_url: 'https://github.com/datpusheen/FreetonVPN',
     windows: {
       filename: 'FreetonVPN-Setup-x64.exe',
-      size_bytes: 0,
-      sha256: '',
+      size_bytes: 15805221,
+      sha256: '1f235defa4bc0117560001c2b8d1aa8bd68823e392156c66c17c7f9fa1d64307',
       download_url: 'https://github.com/datpusheen/FreetonVPN/releases/download/v3.4.1/FreetonVPN-Setup-x64.exe',
       manifest_url: 'https://raw.githubusercontent.com/datpusheen/FreetonVPN/refs/heads/master/version-rust.json',
       os_requirement: 'Windows 10 / Windows 11 (64-bit)'
@@ -25,8 +25,8 @@
     android: {
       filename: 'FreetonVPN-android-release.apk',
       version_code: 2,
-      size_bytes: 0,
-      sha256: '',
+      size_bytes: 66212960,
+      sha256: 'e4a22d4cd858118ccab96b817b7e22200dcf4af342a2cb9f7a67d0fb8f8163e2',
       download_url: 'https://github.com/datpusheen/FreetonVPN/releases/download/v3.4.1/FreetonVPN-android-release.apk',
       manifest_url: 'https://raw.githubusercontent.com/datpusheen/FreetonVPN/refs/heads/master/version-android.json',
       os_requirement: 'Android 10+ (API 29+, arm64-v8a / armeabi-v7a)'
