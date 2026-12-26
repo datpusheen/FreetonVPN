@@ -1,6 +1,6 @@
 # Freeton VPN - Trang chủ tĩnh
 
-Trang web tĩnh chính thức cho **Freeton VPN by pishun** (đồng bộ với **Desktop Client Rust v3.0.0**).
+Trang web tĩnh chính thức cho **Freeton VPN by pishun** (đồng bộ với bản đa nền tảng **v3.4.1 — Windows 10/11 x64 & Android 10+**).
 
 ---
 
@@ -11,10 +11,10 @@ website/
 ├── index.html                  # Trang chủ HTML5 ngữ nghĩa
 ├── assets/
 │   ├── css/
-│   │   └── style.css           # Graphite + Mint UI đồng bộ với desktop client
+│   │   └── style.css           # Giao diện tối nhiều bảng màu (Xanh ngọc / Tím / OLED) đồng bộ với app Flutter Material 3
 │   ├── js/
-│   │   └── main.js             # Tương tác Mockup, copy SHA-256 & đồng bộ release metadata
-│   ├── site.json               # Metadata fallback dùng khi chưa lấy được dữ liệu từ GitHub
+│   │   └── main.js             # Tương tác Mockup, copy SHA-256 & đồng bộ release metadata (Windows + Android)
+│   ├── site.json               # Metadata fallback (v3.4.1) dùng khi chưa lấy được dữ liệu từ GitHub
 │   └── images/
 │       ├── logo.png            # Icon ứng dụng Freeton VPN (256x256)
 │       ├── logo.svg            # Logo vector
