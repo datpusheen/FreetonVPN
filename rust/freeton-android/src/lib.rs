@@ -34,7 +34,10 @@ impl AndroidBridgeRuntime {
 
         let store = Arc::new(AndroidCredentialStore::new(Arc::clone(&callbacks)));
         let pipe = Arc::new(AndroidTunnelDriver::new(Arc::clone(&callbacks)));
-        let host = Arc::new(AndroidPlatformHost::new(Arc::clone(&callbacks)));
+        let host = Arc::new(AndroidPlatformHost::new(
+            Arc::clone(&callbacks),
+            cache_dir.clone(),
+        ));
         let server_cache_path = cache_dir.join("servers_cache.json");
         let state = Arc::new(EngineState::new(store, pipe, host, server_cache_path));
 
@@ -342,6 +345,33 @@ mod jni_bridge {
                 .z()
                 .map_err(|e| e.to_string())
             })?
+        }
+
+        fn install_apk(&self, apk_path: &str) -> Result<(), String> {
+            let err_opt = self.with_env(|env| {
+                let p = env.new_string(apk_path).map_err(|e| e.to_string())?;
+                let obj = env
+                    .call_method(
+                        &self.target,
+                        "installApk",
+                        "(Ljava/lang/String;)Ljava/lang/String;",
+                        &[JValue::Object(&p)],
+                    )
+                    .map_err(|e| e.to_string())?
+                    .l()
+                    .map_err(|e| e.to_string())?;
+                if obj.is_null() {
+                    return Ok(None);
+                }
+                let js = JString::from(obj);
+                env.get_string(&js)
+                    .map(|s| Some(String::from(s)))
+                    .map_err(|e| e.to_string())
+            })??;
+            match err_opt {
+                Some(msg) if !msg.trim().is_empty() => Err(msg),
+                _ => Ok(()),
+            }
         }
 
         fn get_system_accent_color(&self) -> Option<[u8; 3]> {

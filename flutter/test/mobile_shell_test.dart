@@ -4,11 +4,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:freeton_flutter/bridge/bridge_client.dart';
 import 'package:freeton_flutter/bridge/models.dart';
+import 'package:freeton_flutter/globe/globe_math.dart';
+import 'package:freeton_flutter/globe/globe_widget.dart';
 import 'package:freeton_flutter/platform/platform_profile.dart';
 import 'package:freeton_flutter/state/app_controller.dart';
 import 'package:freeton_flutter/theme/freeton_theme.dart';
 import 'package:freeton_flutter/ui/app_shell.dart';
+import 'package:freeton_flutter/ui/game_mode_screen.dart';
 import 'package:freeton_flutter/ui/motion.dart';
+import 'package:freeton_flutter/ui/server_drawer_screen.dart';
+import 'package:freeton_flutter/ui/settings_sheet.dart';
 
 class _FakeBridge implements BridgeTransport {
   final _ctrl = StreamController<BridgeEvent>.broadcast();
@@ -215,17 +220,31 @@ void main() {
     await tester.pump();
     expect(ctrl.mobileTabIndex, 0);
 
-    // Switch to Tab 3 (Cài đặt): zero Windows-only controls visible, system theme labeled "Hệ thống".
+    // Switch to Tab 3 (Cài đặt): zero Windows-only controls visible, system swatch tooltip "Hệ thống", WireGuard collapsed by default.
     await tester.tap(find.text('Cài đặt'));
     await tester.pump();
     expect(ctrl.mobileTabIndex, 3);
-    expect(find.text('Khởi động cùng Windows (Startup)'), findsNothing);
-    expect(find.text('Sửa dịch vụ (UAC)'), findsNothing);
-    expect(find.text('Log Realtime (CLI)'), findsNothing);
-    expect(find.text('Mở thư mục Log'), findsNothing);
-    expect(find.text('Hệ thống'), findsOneWidget);
+    expect(find.text('Khởi động cùng Windows'), findsNothing);
+    expect(find.byKey(const Key('settings_startup_switch')), findsNothing);
+    expect(find.byKey(const Key('settings_start_minimized_switch')), findsNothing);
+    expect(find.byKey(const Key('settings_section_service_header')), findsNothing);
+    expect(find.text('Log Realtime'), findsNothing);
+    expect(find.text('Thư mục Log'), findsNothing);
+    expect(find.byType(ChoiceChip), findsNothing);
+    expect(find.text('Hệ thống'), findsNothing);
+    expect(find.byTooltip('Hệ thống'), findsOneWidget);
+    expect(find.byKey(const Key('settings_theme_swatch_system')), findsOneWidget);
     expect(find.text('Đóng'), findsNothing);
-    expect(find.textContaining('Xuất file .conf'), findsOneWidget);
+
+    // WireGuard section starts collapsed and reveals export + LAN access on 1 tap.
+    expect(find.byKey(const Key('settings_section_wireguard_header')), findsOneWidget);
+    expect(find.byKey(const Key('settings_section_wireguard_body')), findsNothing);
+    expect(find.textContaining('Xuất .conf'), findsNothing);
+    await tester.tap(find.byKey(const Key('settings_section_wireguard_header')));
+    await tester.pump();
+    expect(find.byKey(const Key('settings_section_wireguard_body')), findsOneWidget);
+    expect(find.textContaining('Xuất .conf'), findsOneWidget);
+    expect(find.byKey(const Key('settings_lan_access_switch')), findsOneWidget);
 
     // Switch across all 4 themes cleanly with animations disabled.
     for (final mode in FreetonThemeMode.values) {
@@ -239,6 +258,250 @@ void main() {
     await widgetsAppState.didPopRoute();
     await tester.pump();
     expect(ctrl.mobileTabIndex, 0);
+
+    await tester.runAsync(ctrl.disposeController);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('MobileShell preserves tab State and search input across animated transitions',
+      (tester) async {
+    final bridge = _FakeBridge();
+    final ctrl = await makeMobileController(tester, bridge, loggedIn: true);
+    ctrl.animationsEnabled = true;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildFreetonTheme(FreetonThemeMode.teal, animationsEnabled: true),
+        home: AppShell(controller: ctrl, platformProfile: AppPlatformProfile.mobile),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(FreetonMotion.long);
+
+    final globeState = tester.state(find.byType(GlobeWidget, skipOffstage: false));
+    final serverState = tester.state(find.byType(ServerDrawerScreen, skipOffstage: false));
+    final gameState = tester.state(find.byType(GameModeScreen, skipOffstage: false));
+    final settingsState = tester.state(find.byType(SettingsScreen, skipOffstage: false));
+
+    void expectSameStates() {
+      expect(
+        identical(globeState, tester.state(find.byType(GlobeWidget, skipOffstage: false))),
+        isTrue,
+      );
+      expect(
+        identical(serverState, tester.state(find.byType(ServerDrawerScreen, skipOffstage: false))),
+        isTrue,
+      );
+      expect(
+        identical(gameState, tester.state(find.byType(GameModeScreen, skipOffstage: false))),
+        isTrue,
+      );
+      expect(
+        identical(settingsState, tester.state(find.byType(SettingsScreen, skipOffstage: false))),
+        isTrue,
+      );
+    }
+
+    await tester.tap(find.text('Máy chủ'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
+    expectSameStates();
+    await tester.pump(FreetonMotion.medium);
+    expectSameStates();
+
+    final searchField = find.descendant(
+      of: find.byType(ServerDrawerScreen),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(searchField, 'SG');
+    await tester.pump();
+
+    for (final label in ['Game Mode', 'Cài đặt', 'Kết nối', 'Máy chủ']) {
+      await tester.tap(find.text(label));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 120));
+      expectSameStates();
+      await tester.pump(FreetonMotion.medium);
+      expectSameStates();
+    }
+
+    final TextField persistedField = tester.widget(searchField);
+    expect(persistedField.controller?.text, 'SG');
+
+    await tester.runAsync(ctrl.disposeController);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('MobileShell handles rapid mid-transition tab switches without leaving stale tabs visible',
+      (tester) async {
+    final bridge = _FakeBridge();
+    final ctrl = await makeMobileController(tester, bridge, loggedIn: true);
+    ctrl.animationsEnabled = true;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildFreetonTheme(FreetonThemeMode.teal, animationsEnabled: true),
+        home: AppShell(controller: ctrl, platformProfile: AppPlatformProfile.mobile),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(FreetonMotion.long);
+
+    bool isOffstage(int index) {
+      final Offstage widget = tester.widget(
+        find.byKey(Key('mobile_tab_slot_$index'), skipOffstage: false),
+      );
+      return widget.offstage;
+    }
+
+    await tester.tap(find.text('Máy chủ'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+
+    await tester.tap(find.text('Game Mode'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+
+    await tester.tap(find.text('Cài đặt'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 40));
+
+    expect(tester.takeException(), isNull);
+    expect(isOffstage(0), isTrue);
+    expect(isOffstage(1), isTrue);
+    expect(isOffstage(2), isFalse);
+    expect(isOffstage(3), isFalse);
+
+    await tester.pump(FreetonMotion.medium);
+    expect(tester.takeException(), isNull);
+    expect(ctrl.mobileTabIndex, 3);
+    expect(isOffstage(0), isTrue);
+    expect(isOffstage(1), isTrue);
+    expect(isOffstage(2), isTrue);
+    expect(isOffstage(3), isFalse);
+
+    TickerMode ticker = tester.widget(
+      find.byKey(const Key('home_globe_ticker_mode'), skipOffstage: false),
+    );
+    expect(ticker.enabled, isFalse);
+
+    await tester.tap(find.text('Kết nối'));
+    await tester.pump();
+    await tester.pump(FreetonMotion.medium);
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(isOffstage(0), isFalse);
+    expect(isOffstage(1), isTrue);
+    expect(isOffstage(2), isTrue);
+    expect(isOffstage(3), isTrue);
+
+    ticker = tester.widget(
+      find.byKey(const Key('home_globe_ticker_mode'), skipOffstage: false),
+    );
+    expect(ticker.enabled, isTrue);
+
+    await tester.runAsync(ctrl.disposeController);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  test('GlobePainter.shouldRepaint returns false for identical inputs and true on state changes', () {
+    final theme = buildFreetonTheme(FreetonThemeMode.teal);
+    final scheme = theme.colorScheme;
+    final extra = theme.extension<FreetonExtraColors>()!;
+    const sampleServer = ServerNode(
+      name: 'SG-FREE#1',
+      country: 'SG',
+      city: 'Singapore',
+      load: 25,
+      status: 1,
+      domain: 'sg.protonvpn.net',
+      entryIp: '198.51.100.1',
+      exitIp: '198.51.100.1',
+      x25519PublicKey: 'pub',
+      pingMs: 32,
+    );
+    final markersA = buildCountryMarkers(const [sampleServer]);
+    final markersB = buildCountryMarkers(const [sampleServer]);
+    final markersChanged = buildCountryMarkers(const [
+      ServerNode(
+        name: 'JP-FREE#1',
+        country: 'JP',
+        city: 'Tokyo',
+        load: 20,
+        status: 1,
+        domain: 'jp.protonvpn.net',
+        entryIp: '198.51.100.2',
+        exitIp: '198.51.100.2',
+        x25519PublicKey: 'pub2',
+        pingMs: 48,
+      ),
+    ]);
+
+    GlobePainter makePainter({
+      double yawRad = 0.25,
+      bool tunnelVerified = false,
+      String? hoveredCountryCode,
+      List<GlobeCountryMarker>? markers,
+    }) {
+      return GlobePainter(
+        scheme: scheme,
+        extra: extra,
+        yawRad: yawRad,
+        pitchRad: -0.1,
+        zoom: 1.0,
+        markers: markers ?? markersA,
+        userOrigin: const (21.0278, 105.8342),
+        selectedCountry: 'SG',
+        selectedIsWarp: false,
+        connectedCountry: null,
+        connectedIsWarp: false,
+        tunnelVerified: tunnelVerified,
+        tunnelRunning: false,
+        isConnecting: false,
+        arcTarget: null,
+        arcProgress: 1.0,
+        arcAlpha: 0.0,
+        landingPulse: 0.0,
+        animTimeSecs: 0.0,
+        animationsEnabled: true,
+        hoveredCountryCode: hoveredCountryCode,
+      );
+    }
+
+    final base = makePainter();
+    final identicalCopy = makePainter(markers: markersB);
+    expect(base.shouldRepaint(identicalCopy), isFalse);
+    expect(base.shouldRepaint(makePainter(yawRad: 0.5)), isTrue);
+    expect(base.shouldRepaint(makePainter(tunnelVerified: true)), isTrue);
+    expect(base.shouldRepaint(makePainter(hoveredCountryCode: 'SG')), isTrue);
+    expect(base.shouldRepaint(makePainter(markers: markersChanged)), isTrue);
+  });
+
+  testWidgets('Android Settings tab hides Windows Startup and Start minimized across all 4 themes',
+      (tester) async {
+    final bridge = _FakeBridge();
+    final ctrl = await makeMobileController(tester, bridge, loggedIn: true);
+
+    for (final mode in FreetonThemeMode.values) {
+      ctrl.themeMode = mode;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildFreetonTheme(mode, animationsEnabled: false),
+          home: AppShell(controller: ctrl, platformProfile: AppPlatformProfile.mobile),
+        ),
+      );
+      await tester.pump();
+      await tester.tap(find.text('Cài đặt'));
+      await tester.pump();
+      await tester.pump(FreetonMotion.medium);
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Khởi động cùng Windows'), findsNothing);
+      expect(find.byKey(const Key('settings_startup_switch')), findsNothing);
+      expect(find.byKey(const Key('settings_start_minimized_switch')), findsNothing);
+      expect(find.byKey(const Key('settings_section_service_header')), findsNothing);
+      expect(find.text('Hệ thống'), findsNothing);
+      expect(find.byTooltip('Hệ thống'), findsOneWidget);
+    }
 
     await tester.runAsync(ctrl.disposeController);
     await tester.pumpWidget(const SizedBox.shrink());

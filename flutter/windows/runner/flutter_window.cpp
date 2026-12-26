@@ -4,8 +4,12 @@
 
 #include "flutter/generated_plugin_registrant.h"
 
-FlutterWindow::FlutterWindow(const flutter::DartProject& project)
-    : project_(project) {}
+FlutterWindow::FlutterWindow(const flutter::DartProject& project,
+                             bool start_minimized,
+                             UINT show_window_msg)
+    : project_(project),
+      start_minimized_(start_minimized),
+      show_window_msg_(show_window_msg) {}
 
 FlutterWindow::~FlutterWindow() {}
 
@@ -27,13 +31,15 @@ bool FlutterWindow::OnCreate() {
   RegisterPlugins(flutter_controller_->engine());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
-  flutter_controller_->engine()->SetNextFrameCallback([&]() {
-    this->Show();
-  });
+  if (!start_minimized_) {
+    flutter_controller_->engine()->SetNextFrameCallback([&]() {
+      this->Show();
+    });
+  }
 
   // Flutter can complete the first frame before the "show window" callback is
-  // registered. The following call ensures a frame is pending to ensure the
-  // window is shown. It is a no-op if the first frame hasn't completed yet.
+  // registered. Always trigger a frame so Dart's waitUntilReadyToShow completes
+  // even when starting hidden in the system tray.
   flutter_controller_->ForceRedraw();
 
   return true;
@@ -59,6 +65,13 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     if (result) {
       return *result;
     }
+  }
+
+  if (show_window_msg_ != 0 && message == show_window_msg_) {
+    ::ShowWindow(hwnd, SW_SHOW);
+    ::ShowWindow(hwnd, SW_RESTORE);
+    ::SetForegroundWindow(hwnd);
+    return 0;
   }
 
   switch (message) {

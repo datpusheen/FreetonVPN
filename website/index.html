@@ -3,75 +3,86 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Freeton VPN - Client WireGuard Proton VPN Free Viết Bằng Rust Cho Windows</title>
-  <meta name="description" content="Trang chủ chính thức của Freeton VPN by pishun. Client WireGuard Desktop viết bằng Rust x64 kèm dịch vụ nền FreetonVPNService và WireGuardNT cho Windows 10/11." />
-  <meta name="keywords" content="Freeton VPN, Proton VPN Free, WireGuardNT, Rust VPN client, Proton node checker, pishun, Auto Updater SHA-256" />
+  <title>Freeton VPN v3.4.1 — Windows 10/11 x64 &amp; Android 10+</title>
+  <meta name="description" content="Trang chủ chính thức của Freeton VPN by pishun. Ứng dụng VPN mã nguồn mở đa nền tảng (Windows x64 &amp; Android 10+) xây dựng trên Rust và Flutter Material 3: Cloudflare WARP 1 chạm, Proton VPN Free, Địa cầu 3D và Chế độ Game." />
+  <meta name="keywords" content="Freeton VPN, Cloudflare WARP, Proton VPN Free, WireGuardNT, Android VpnService, Rust VPN, Flutter Material 3, Game Mode, pishun" />
   <meta name="author" content="pishun" />
 
-  <!-- OpenGraph Metadata -->
-  <meta property="og:title" content="Freeton VPN v3.0.0 - Client WireGuard Proton VPN Free Viết Bằng Rust" />
-  <meta property="og:description" content="Khởi động tức thì, quét ping ICMP đa luồng, đăng nhập Proton SRP 2FA + WebView2 CAPTCHA và bật/tắt WireGuardNT không hỏi UAC." />
+  <meta property="og:title" content="Freeton VPN v3.4.1 — Windows &amp; Android (WARP + Proton VPN Free)" />
+  <meta property="og:description" content="Kết nối Cloudflare WARP 1 chạm không cần tài khoản hoặc tối ưu node Proton VPN Free với bản đồ Địa cầu 3D, Chế độ Game và cập nhật xác thực SHA-256." />
   <meta property="og:type" content="website" />
   <meta property="og:image" content="assets/images/logo.png" />
   <meta property="og:url" content="https://github.com/datpusheen/FreetonVPN" />
 
-  <!-- Favicon (Trực tiếp từ freeton_icon.ico) -->
   <link rel="icon" type="image/x-icon" href="assets/images/favicon.ico" />
   <link rel="icon" type="image/png" sizes="256x256" href="assets/images/logo.png" />
   <link rel="apple-touch-icon" href="assets/images/logo.png" />
-
-  <!-- Stylesheet -->
   <link rel="stylesheet" href="assets/css/style.css" />
 </head>
 <body>
-  <a href="#main-content" class="skip-link visually-hidden">Chuyển tới nội dung chính</a>
-
-  <!-- Scroll Progress Indicator -->
+  <a href="#main-content" class="skip-link">Chuyển tới nội dung chính</a>
   <div class="scroll-progress-bar" id="scrollProgressBar" aria-hidden="true"></div>
 
   <!-- ==========================================================================
-       Header / Navigation Bar
+       Header / Navigation
        ========================================================================== -->
   <header class="site-header">
     <nav class="container nav-container" aria-label="Điều hướng chính">
       <a href="#" class="brand-logo">
-        <img src="assets/images/logo.png" alt="Freeton VPN Logo" width="38" height="38" />
-        <div>
+        <img src="assets/images/logo.png" alt="Logo Freeton VPN" width="34" height="34" />
+        <span class="brand-text">
           <span>Freeton VPN</span>
           <span class="brand-sub">by pishun</span>
-        </div>
+        </span>
       </a>
 
-      <!-- Desktop Navigation Menu -->
       <ul class="nav-menu">
         <li><a href="#features" class="nav-link">Tính năng</a></li>
         <li><a href="#download" class="nav-link">Tải xuống</a></li>
+        <li><a href="#guide" class="nav-link">Hướng dẫn</a></li>
         <li><a href="#releases" class="nav-link">Release Notes</a></li>
-        <li><a href="#credits" class="nav-link">Credits &amp; Pháp lý</a></li>
+        <li><a href="#credits" class="nav-link">Pháp lý</a></li>
       </ul>
 
-      <!-- Action Buttons -->
       <div class="nav-actions">
         <a href="https://github.com/datpusheen/FreetonVPN" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></svg>
           <span>GitHub</span>
         </a>
         <a href="#download" class="btn btn-primary btn-sm">
-          <span>Tải bản Windows</span>
+          <span>Tải v<span data-site-version>3.4.1</span></span>
         </a>
-        <button type="button" class="mobile-toggle" aria-label="Mở menu điều hướng" aria-expanded="false" aria-controls="mobileDrawer">
-          <span aria-hidden="true">☰</span>
+        <button type="button" class="mobile-toggle" id="mobileToggle" aria-label="Mở menu điều hướng" aria-expanded="false" aria-controls="mobileDrawer">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
         </button>
       </div>
     </nav>
 
-    <!-- Mobile Drawer Menu -->
     <nav class="mobile-drawer" id="mobileDrawer" aria-label="Điều hướng di động" hidden inert>
-      <a href="#features" class="nav-link">✦ Tính năng</a>
-      <a href="#download" class="nav-link">⇩ Tải xuống</a>
-      <a href="#releases" class="nav-link">↻ Release Notes</a>
-      <a href="#credits" class="nav-link">§ Credits &amp; Pháp lý</a>
-      <a href="https://github.com/datpusheen/FreetonVPN" target="_blank" rel="noopener" class="nav-link">⌘ Mã nguồn GitHub</a>
+      <a href="#features" class="nav-link">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect></svg>
+        <span>Tính năng</span>
+      </a>
+      <a href="#download" class="nav-link">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+        <span>Tải xuống</span>
+      </a>
+      <a href="#guide" class="nav-link">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+        <span>Hướng dẫn</span>
+      </a>
+      <a href="#releases" class="nav-link">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
+        <span>Release Notes</span>
+      </a>
+      <a href="#credits" class="nav-link">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+        <span>Credits &amp; Pháp lý</span>
+      </a>
+      <a href="https://github.com/datpusheen/FreetonVPN" target="_blank" rel="noopener" class="nav-link">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>
+        <span>Mã nguồn GitHub</span>
+      </a>
     </nav>
   </header>
 
@@ -80,168 +91,114 @@
          Hero Section
          ========================================================================== -->
     <section class="hero-section">
-      <!-- Ambient glowing light orbs in background -->
-      <div class="ambient-glow ambient-glow-1" aria-hidden="true"></div>
-      <div class="ambient-glow ambient-glow-2" aria-hidden="true"></div>
-
       <div class="container">
         <div class="hero-grid">
-          <!-- Hero Left Content -->
-          <div class="hero-content reveal reveal-up">
-            <div class="badge badge-purple badge-pulse" data-site-status>
-              <span>Bản 3.0.2 · Rust Windows x64</span>
-            </div>
-
+          <div class="hero-content reveal">
             <h1 class="hero-title">
-              Kết nối WireGuard <br />
-              <span class="gradient-text">Proton VPN Free</span> <br />
-              Nhanh, gọn, chuẩn Rust
+              Freeton VPN cho <span class="accent-text">Windows &amp; Android</span>
             </h1>
 
             <p class="hero-desc">
-              <strong>Freeton VPN</strong> là ứng dụng desktop mã nguồn mở viết bằng Rust gốc cho Windows x64. Tự động đo ping ICMP, chọn node phù hợp và điều khiển WireGuardNT qua dịch vụ nền riêng — bật/tắt không cần hỏi UAC.
+              Kết nối <strong>Cloudflare WARP 1 chạm</strong> ngay lập tức không cần tài khoản, hoặc đăng nhập <strong>Proton VPN Free</strong> để quét ping, xoay Địa cầu 3D và lọc máy chủ theo Chế độ Game. Xây dựng trên lõi Rust gốc, giao diện Flutter Material 3 và mã nguồn mở GPL-3.0-or-later.
             </p>
 
             <div class="hero-actions">
-              <a href="#download" class="btn btn-glow btn-lg">
-                <span>Tải Freeton VPN v<span data-site-version>3.0.2</span></span>
+              <a href="#download" class="btn btn-primary btn-lg">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                <span>Tải Freeton VPN v<span data-site-version>3.4.1</span></span>
               </a>
               <a href="https://github.com/datpusheen/FreetonVPN" target="_blank" rel="noopener" class="btn btn-secondary btn-lg">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></svg>
-                <span>Xem trên GitHub</span>
+                <span>Mã nguồn GitHub</span>
               </a>
             </div>
 
             <div class="hero-meta">
               <div class="hero-meta-item">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                <span>Trình cài đặt x64 kèm WireGuardNT</span>
+                <span class="status-dot-static" aria-hidden="true"></span>
+                <span data-site-status>Bản ổn định v3.4.1 · Windows x64 &amp; Android 10+</span>
               </div>
               <div class="hero-meta-item">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                <span>Proton SRP 2FA &amp; WebView2 CAPTCHA</span>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+                <span>Cập nhật: <span class="tabular" data-site-build-date>2026-12-26</span></span>
               </div>
               <div class="hero-meta-item">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                <span>Auto-Updater xác thực SHA-256</span>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+                <span>Xác thực SHA-256</span>
               </div>
             </div>
           </div>
 
-          <!-- Hero Right: Interactive App Mockup -->
-          <div class="mockup-container reveal reveal-scale">
-            <div class="mockup-window">
-              <!-- Mockup Titlebar (Windows 11 Native Controls) -->
-              <div class="mockup-titlebar">
-                <div class="mockup-app-title">
-                  <img src="assets/images/logo.png" alt="" width="16" height="16" />
-                  <span>Freeton VPN by pishun · v<span data-site-version>3.0.2</span></span>
-                </div>
-                <div class="mockup-win-controls">
-                  <button type="button" class="mockup-win-btn" aria-label="Thu nhỏ mô phỏng">
-                    <svg width="10" height="1" viewBox="0 0 10 1" aria-hidden="true"><rect width="10" height="1" fill="currentColor"/></svg>
-                  </button>
-                  <button type="button" class="mockup-win-btn" aria-label="Phóng to mô phỏng">
-                    <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true"><rect x="0.5" y="0.5" width="9" height="9" rx="1"/></svg>
-                  </button>
-                  <button type="button" class="mockup-win-btn mockup-win-close" aria-label="Đóng xuống khay hệ thống">
-                    <svg width="10" height="10" viewBox="0 0 10 10" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M1 1L9 9M9 1L1 9"/></svg>
-                  </button>
-                </div>
+          <!-- Interactive 3-Theme Hero App Preview -->
+          <aside class="mockup-window reveal" id="heroPreview" data-preview-theme="teal" aria-label="Xem trước giao diện Freeton VPN">
+            <div class="mockup-titlebar">
+              <div class="mockup-brand">
+                <img src="assets/images/logo.png" alt="" width="20" height="20" aria-hidden="true" />
+                <span>Freeton VPN v3.4.1</span>
               </div>
-
-              <!-- Mockup Body Content -->
-              <div class="mockup-body">
-                <!-- Active Connection Card -->
-                <div class="mockup-hero-box">
-                  <div class="mockup-status-row">
-                    <div class="mockup-status-badge" id="mockupStatus">
-                      <span class="status-dot" aria-hidden="true"></span> ĐÃ KẾT NỐI
-                    </div>
-                    <!-- Interactive Pill Toggle -->
-                    <button
-                      type="button"
-                      class="mockup-toggle-btn"
-                      id="mockupToggle"
-                      role="switch"
-                      aria-checked="true"
-                      aria-label="Bật hoặc tắt kết nối WireGuard mô phỏng"
-                    >
-                      <span class="mockup-toggle-thumb" aria-hidden="true"></span>
-                    </button>
-                  </div>
-
-                  <div class="mockup-current-server">
-                    <div class="server-flag-info">
-                      <span class="server-flag" id="mockupFlag">SG</span>
-                      <div>
-                        <div class="server-name" id="mockupServerName">SG-FREE#101001</div>
-                        <div class="server-country" id="mockupServerCountry">Singapore (Tối ưu)</div>
-                      </div>
-                    </div>
-                    <div class="server-stats">
-                      <span class="stat-ping metric-good" id="mockupPing">28 ms</span>
-                      <span aria-hidden="true">/</span>
-                      <span class="stat-load metric-good" id="mockupLoad">22% Tải</span>
-                    </div>
-                  </div>
-                </div>
-
-                <!-- Live Node List Preview -->
-                <div class="mockup-list-header">
-                  <span>Danh sách Máy chủ Free tối ưu</span>
-                  <span class="badge badge-green" style="font-size:0.68rem; padding:0.15rem 0.5rem;">Tự động cập nhật</span>
-                </div>
-
-                <div class="mockup-server-items">
-                  <!-- Server 1 (Optimal) -->
-                  <button type="button" class="mockup-server-row optimal active-selection" aria-pressed="true" data-name="SG-FREE#101001" data-country="Singapore (Tối ưu)" data-flag="SG" data-ping="28 ms" data-load="22%">
-                    <span class="server-row-left">
-                      <span class="optimal-star" aria-hidden="true">★</span>
-                      <span>🇸🇬&nbsp;&nbsp;SG-FREE#101001</span>
-                    </span>
-                    <span class="server-stats">
-                      <span class="stat-ping metric-good">28 ms</span>
-                      <span class="stat-load metric-good">22%</span>
-                    </span>
-                  </button>
-
-                  <!-- Server 2 -->
-                  <button type="button" class="mockup-server-row" aria-pressed="false" data-name="JP-FREE#201015" data-country="Nhật Bản" data-flag="JP" data-ping="65 ms" data-load="34%">
-                    <span class="server-row-left">
-                      <span>🇯🇵&nbsp;&nbsp;JP-FREE#201015</span>
-                    </span>
-                    <span class="server-stats">
-                      <span class="stat-ping metric-good">65 ms</span>
-                      <span class="stat-load metric-good">34%</span>
-                    </span>
-                  </button>
-
-                  <!-- Server 3 -->
-                  <button type="button" class="mockup-server-row" aria-pressed="false" data-name="NL-FREE#128032" data-country="Hà Lan" data-flag="NL" data-ping="155 ms" data-load="56%">
-                    <span class="server-row-left">
-                      <span>🇳🇱&nbsp;&nbsp;NL-FREE#128032</span>
-                    </span>
-                    <span class="server-stats">
-                      <span class="stat-ping metric-warn">155 ms</span>
-                      <span class="stat-load metric-warn">56%</span>
-                    </span>
-                  </button>
-
-                  <!-- Server 4 -->
-                  <button type="button" class="mockup-server-row" aria-pressed="false" data-name="US-FREE#402110" data-country="Hoa Kỳ" data-flag="US" data-ping="195 ms" data-load="84%">
-                    <span class="server-row-left">
-                      <span>🇺🇸&nbsp;&nbsp;US-FREE#402110</span>
-                    </span>
-                    <span class="server-stats">
-                      <span class="stat-ping metric-high">195 ms</span>
-                      <span class="stat-load metric-high">84%</span>
-                    </span>
-                  </button>
-                </div>
+              <div class="mockup-swatches" role="group" aria-label="Chọn bảng màu xem thử">
+                <button type="button" class="swatch-btn" data-theme-pick="teal" aria-label="Bảng màu Xanh ngọc" aria-pressed="true" title="Xanh ngọc (Teal)"></button>
+                <button type="button" class="swatch-btn" data-theme-pick="purple" aria-label="Bảng màu Tím" aria-pressed="false" title="Tím (Purple)"></button>
+                <button type="button" class="swatch-btn" data-theme-pick="oled" aria-label="Bảng màu OLED đen" aria-pressed="false" title="OLED"></button>
               </div>
             </div>
-          </div>
+
+            <div class="mockup-body">
+              <div class="mockup-mode-switch" role="group" aria-label="Chọn chế độ kết nối xem thử">
+                <button type="button" class="mode-btn" data-preview-mode="warp" aria-pressed="true">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
+                  <span>Cloudflare WARP</span>
+                </button>
+                <button type="button" class="mode-btn" data-preview-mode="proton" aria-pressed="false">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
+                  <span>Proton VPN Free</span>
+                </button>
+              </div>
+
+              <div class="mockup-status-card">
+                <div>
+                  <div class="mockup-status-label">
+                    <span class="status-dot-static" aria-hidden="true"></span>
+                    <span id="previewTitle">WARP · Kết nối 1 chạm</span>
+                  </div>
+                  <div class="mockup-status-sub" id="previewSubtitle">Không cần tài khoản · WireGuard tunnel đã sẵn sàng</div>
+                </div>
+                <span class="mockup-pill" id="previewBadge">Miễn phí</span>
+              </div>
+
+              <div class="mockup-node-list" id="previewNodes" aria-live="polite">
+                <div class="mockup-node">
+                  <div>
+                    <div class="mockup-node-name">Cloudflare Edge · Tự chọn gần nhất</div>
+                    <div class="mockup-node-meta">Anycast WireGuard · Không giới hạn băng thông</div>
+                  </div>
+                  <span class="metric-chip metric-good mockup-load">Tối ưu</span>
+                  <span class="metric-chip metric-good">19 ms</span>
+                </div>
+                <div class="mockup-node">
+                  <div>
+                    <div class="mockup-node-name">JP-FREE#42 · Tokyo (Proton Free)</div>
+                    <div class="mockup-node-meta">Game Mode · Ping thấp cho khu vực APAC</div>
+                  </div>
+                  <span class="metric-chip metric-warn mockup-load">Tải 62%</span>
+                  <span class="metric-chip metric-good">48 ms</span>
+                </div>
+                <div class="mockup-node">
+                  <div>
+                    <div class="mockup-node-name">NL-FREE#118 · Amsterdam</div>
+                    <div class="mockup-node-meta">Duyệt web &amp; phát trực tuyến</div>
+                  </div>
+                  <span class="metric-chip metric-high mockup-load">Tải 86%</span>
+                  <span class="metric-chip metric-warn">174 ms</span>
+                </div>
+              </div>
+
+              <div class="mockup-footer">
+                <span>Giao diện minh họa · Flutter Material 3</span>
+                <span class="tabular">Win x64 · Android 10+</span>
+              </div>
+            </div>
+          </aside>
         </div>
       </div>
     </section>
@@ -249,183 +206,216 @@
     <!-- ==========================================================================
          Features Section
          ========================================================================== -->
-    <section class="section" id="features">
+    <section class="section section-alt" id="features">
       <div class="container">
-        <div class="section-header reveal reveal-up">
-          <div class="badge">Kiến trúc Rust v3.0.0</div>
-          <h2 class="section-title">Tại sao nên chọn <span class="gradient-text">Freeton VPN</span>?</h2>
+        <div class="section-header reveal">
+          <h2 class="section-title">Thiết kế cho tốc độ và sự gọn gàng</h2>
           <p class="section-subtitle">
-            Được viết lại hoàn toàn bằng Rust x64 cho người dùng Proton VPN Free: siêu nhẹ, không phụ thuộc ngoài và kết nối WireGuardNT ổn định.
+            Một lõi Rust dùng chung cho cả Windows x64 lẫn Android 10+, giảm tiêu thụ tài nguyên và giữ hành vi mạng nhất quán giữa máy tính và điện thoại.
           </p>
         </div>
 
-        <div class="features-grid stagger-group">
-          <!-- Feature 1 -->
-          <div class="feature-card reveal reveal-up">
-            <div class="feature-icon-box" aria-hidden="true">⚡</div>
-            <h3 class="feature-title">Rust Native &amp; WireGuardNT</h3>
-            <p class="feature-desc">
-              Đóng gói sẵn dịch vụ nền <code>FreetonVPNService</code> cùng <code>tunnel.dll</code> và <code>wireguard.dll</code>. Không cần cài riêng WireGuard for Windows, bật/tắt VPN không hỏi UAC.
+        <div class="features-grid">
+          <article class="feature-card feature-card-wide reveal">
+            <div class="feature-head">
+              <div class="feature-icon feature-icon-warp" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
+              </div>
+              <h3>Cloudflare WARP 1 chạm &amp; Proton VPN Free</h3>
+            </div>
+            <p>
+              Vừa mở ứng dụng đã có thể bật <strong>Cloudflare WARP</strong> miễn phí không cần tạo tài khoản. Khi cần chọn từng quốc gia hoặc node riêng, đăng nhập <strong>Proton VPN Free</strong> hỗ trợ xác thực SRP 2FA và WebView2 CAPTCHA ngay trong app.
             </p>
-          </div>
+          </article>
 
-          <!-- Feature 2 -->
-          <div class="feature-card reveal reveal-up">
-            <div class="feature-icon-box feature-icon-purple" aria-hidden="true">🚀</div>
-            <h3 class="feature-title">Khởi động tức thì &amp; Siêu nhẹ</h3>
-            <p class="feature-desc">
-              Ứng dụng native <code>eframe/egui</code> không cần Python, GPG hay Playwright. Tích hợp Server Cache để hiển thị ngay danh sách máy chủ tối ưu khi mở từ khay hệ thống.
+          <article class="feature-card reveal">
+            <div class="feature-head">
+              <div class="feature-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
+              </div>
+              <h3>Địa cầu 3D &amp; Bảng màu Material 3</h3>
+            </div>
+            <p>
+              Bản đồ 3D tương tác hiển thị đường truyền theo thời gian thực cùng 3 bảng màu tối dịu (Xanh ngọc, Tím, OLED) và màu nhấn Windows. Cài đặt v3.4.1 thu gọn sẵn các mục WireGuard nâng cao.
             </p>
-          </div>
+          </article>
 
-          <!-- Feature 3 -->
-          <div class="feature-card reveal reveal-up">
-            <div class="feature-icon-box feature-icon-green" aria-hidden="true">🎯</div>
-            <h3 class="feature-title">Smart Node Finder &amp; Auto Ping</h3>
-            <p class="feature-desc">
-              Quét ping ICMP đa luồng bằng Win32 <code>IcmpSendEcho</code>, phân màu chỉ số ping/tải (xanh, vàng, đỏ), tự động ghim node tốt nhất và giữ lựa chọn thủ công của bạn.
+          <article class="feature-card reveal">
+            <div class="feature-head">
+              <div class="feature-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="12" x2="10" y2="12"></line><line x1="8" y1="10" x2="8" y2="14"></line><line x1="15" y1="13" x2="15.01" y2="13"></line><line x1="18" y1="11" x2="18.01" y2="11"></line><rect x="2" y="6" width="20" height="12" rx="2"></rect></svg>
+              </div>
+              <h3>Chế độ Game đồng bộ PC &amp; Mobile</h3>
+            </div>
+            <p>
+              Danh mục <code>games-catalog.json</code> động dùng chung cho cả Windows và Android, gắn nhãn nền tảng rõ ràng và tự động tìm node ping thấp ổn định.
             </p>
-          </div>
+          </article>
 
-          <!-- Feature 4 -->
-          <div class="feature-card reveal reveal-up">
-            <div class="feature-icon-box" aria-hidden="true">🔑</div>
-            <h3 class="feature-title">Proton SRP, 2FA &amp; WebView2</h3>
-            <p class="feature-desc">
-              Xác thực trực tiếp qua giao thức SRP kèm kiểm tra chữ ký OpenPGP modulus, hỗ trợ mã 2FA và cửa sổ WebView2 CAPTCHA tích hợp — không đụng tới cookie trình duyệt.
+          <article class="feature-card reveal">
+            <div class="feature-head">
+              <div class="feature-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>
+              </div>
+              <h3>Windows x64 &amp; Khởi động thu nhỏ</h3>
+            </div>
+            <p>
+              Điều khiển WireGuardNT qua dịch vụ nền <code>FreetonVPNService</code> không hỏi UAC lặp lại. Tùy chọn <em>Start minimized</em> ẩn thẳng xuống khay hệ thống và tạm dừng vẽ nền khi tự khởi động.
             </p>
-          </div>
+          </article>
 
-          <!-- Feature 5 -->
-          <div class="feature-card reveal reveal-up">
-            <div class="feature-icon-box feature-icon-purple" aria-hidden="true">↻</div>
-            <h3 class="feature-title">Auto-Updater kiểm tra SHA-256</h3>
-            <p class="feature-desc">
-              Kiểm tra bản phát hành qua <code>version-rust.json</code> và đối chiếu checksum SHA-256 nghiêm ngặt trước khi chạy trình cài đặt nâng cấp im lặng (<code>/S</code>).
+          <article class="feature-card reveal">
+            <div class="feature-head">
+              <div class="feature-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2"></rect><line x1="12" y1="18" x2="12.01" y2="18"></line></svg>
+              </div>
+              <h3>Android 10+ gốc &amp; Cập nhật nội bộ</h3>
+            </div>
+            <p>
+              Tích hợp Android <code>VpnService</code> cùng lõi Rust qua JNI, hỗ trợ ARM64/ARMv7 và cài đè nâng cấp mượt mà từ <code>v3.4.0</code> mà không mất tài khoản hay cấu hình.
             </p>
-          </div>
+          </article>
 
-          <!-- Feature 6 -->
-          <div class="feature-card reveal reveal-up">
-            <div class="feature-icon-box feature-icon-green" aria-hidden="true">🛡</div>
-            <h3 class="feature-title">Bảo mật &amp; Xác minh Tunnel</h3>
-            <p class="feature-desc">
-              Phiên đăng nhập lưu mã hóa trong Windows Credential Manager. Chỉ báo Đã kết nối sau khi xác minh đúng WireGuard handshake và DNS phản hồi qua tunnel.
+          <article class="feature-card feature-card-wide reveal">
+            <div class="feature-head">
+              <div class="feature-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><polyline points="9 12 11 14 15 10"></polyline></svg>
+              </div>
+              <h3>Xác thực SHA-256 &amp; Kiểm chứng kết nối thực tế</h3>
+            </div>
+            <p>
+              Mọi gói cài đặt Windows (<code>.exe</code>) và APK Android đều phát hành kèm tệp <code>.sha256</code>. Trình tự cập nhật chỉ kích hoạt khi đối chiếu khớp từng byte, và mọi phiên kết nối chỉ báo thành công sau khi đường hầm WireGuard bắt tay và phân giải DNS thực tế.
             </p>
-          </div>
+          </article>
         </div>
       </div>
     </section>
 
     <!-- ==========================================================================
-         Download Section (Windows x64 Installer)
+         Download Section — Accessible Windows / Android Tab Switcher
          ========================================================================== -->
     <section class="section" id="download">
       <div class="container">
-        <div class="section-header reveal reveal-up">
-          <div class="badge badge-green">Tải xuống chính thức</div>
-          <h2 class="section-title">Sẵn sàng trải nghiệm <span class="gradient-text">Freeton VPN</span>?</h2>
+        <div class="section-header reveal">
+          <h2 class="section-title">Tải xuống Freeton VPN v<span data-site-version>3.4.1</span></h2>
           <p class="section-subtitle">
-            Tải bộ cài đặt Windows x64 hoàn chỉnh với dịch vụ nền và WireGuardNT nhúng sẵn — cài một lần, bật tắt VPN không hỏi UAC.
+            Bản phát hành ổn định gộp chung bộ cài Windows x64 và APK Android 10+ trong cùng một GitHub Release.
           </p>
         </div>
 
-        <div class="download-card-wrapper">
-          <!-- Main GUI Download Card -->
-          <div class="download-main-card reveal reveal-up">
-            <div class="download-left">
-              <div class="download-meta-tags">
-                <span class="badge badge-green">v<span data-site-version>3.0.2</span></span>
-                <span class="badge">Rust Native x64</span>
-                <span class="badge badge-purple">NSIS Installer</span>
-              </div>
-
-              <h3 class="download-title">Freeton VPN Desktop Client</h3>
-              <p style="font-size: 0.92rem;">
-                Bao gồm <code>FreetonVPN.exe</code>, dịch vụ nền <code>FreetonVPNService.exe</code> và thư viện WireGuardNT (<code>tunnel.dll</code> + <code>wireguard.dll</code>). Hỗ trợ cấp key API, nhập tệp <code>.conf</code> và sửa dịch vụ 1-click.
-              </p>
-
-              <div class="download-specs">
-                <div class="spec-row">
-                  <span>Tên file:</span>
-                  <strong data-site-filename>FreetonVPN-Setup-x64.exe</strong>
-                </div>
-                <div class="spec-row">
-                  <span>Phiên bản:</span>
-                  <strong>v<span data-site-version>3.0.2</span> · Build <span data-site-build-date>2026-11-27</span></strong>
-                </div>
-                <div class="spec-row">
-                  <span>Dung lượng:</span>
-                  <strong data-site-size>8.06 MB (8,451,352 bytes)</strong>
-                </div>
-                <div class="spec-row">
-                  <span>SHA-256:</span>
-                  <div class="spec-sha-row">
-                    <code class="spec-sha" data-site-sha256 title="b243104c82d7c6b080e9aae596f3fb8c3e503949be19ff38eb64451b9597f3be">b243104c…97f3be</code>
-                    <button
-                      type="button"
-                      class="btn-copy"
-                      data-copy="b243104c82d7c6b080e9aae596f3fb8c3e503949be19ff38eb64451b9597f3be"
-                      data-label="mã SHA-256"
-                      aria-label="Sao chép mã SHA-256 đầy đủ"
-                    >Sao chép</button>
-                  </div>
-                </div>
-                <div class="spec-row">
-                  <span>Hệ điều hành:</span>
-                  <strong>Windows 10 / Windows 11 (64-bit)</strong>
-                </div>
-                <div class="spec-row">
-                  <span>Cập nhật:</span>
-                  <strong>Auto-Updater qua version-rust.json</strong>
-                </div>
-              </div>
-            </div>
-
-            <div class="download-right">
-              <div class="download-icon-large">
-                <img src="assets/images/logo.png" alt="Freeton VPN Icon" width="56" height="56" />
-              </div>
-
-              <div class="download-actions">
-                <a href="https://github.com/datpusheen/FreetonVPN/releases/download/v3.0.2/FreetonVPN-Setup-x64.exe" data-download-link class="btn btn-glow btn-lg" style="width:100%;">
-                  <span>Tải FreetonVPN-Setup-x64.exe</span>
-                </a>
-                <a href="https://github.com/datpusheen/FreetonVPN/releases" target="_blank" rel="noopener" class="btn btn-secondary btn-sm" style="width:100%;">
-                  <span>Xem các bản phát hành</span>
-                </a>
-              </div>
-
-              <div class="download-note">
-                <span>✓ Mã nguồn mở công khai, đối chiếu trực tiếp SHA-256 từ <code>version-rust.json</code>.</span>
-              </div>
+        <div class="download-shell reveal">
+          <div class="tablist-wrap">
+            <div class="platform-tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Chọn nền tảng tải xuống">
+              <button type="button" role="tab" class="platform-tab" id="tab-windows" data-platform-tab="windows" aria-controls="panel-windows" aria-selected="true" focusgroupstart>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M0 3.449L9.75 2.1v9.451H0m10.949-9.602L24 0v11.4H10.949M0 12.6h9.75v9.451L0 20.699M10.949 12.6H24V24l-12.9-1.801"/></svg>
+                <span>Windows x64</span>
+              </button>
+              <button type="button" role="tab" class="platform-tab" id="tab-android" data-platform-tab="android" aria-controls="panel-android" aria-selected="false">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="2"></rect><line x1="12" y1="18" x2="12.01" y2="18"></line></svg>
+                <span>Android 10+</span>
+              </button>
             </div>
           </div>
 
-          <!-- 3-Step Setup Guide -->
-          <div class="setup-steps-box reveal reveal-up">
-            <h3 class="setup-steps-title">
-              <span>3 bước để bắt đầu</span>
-            </h3>
-
-            <div class="steps-grid stagger-group">
-              <div class="step-card reveal reveal-up">
-                <div class="step-num" aria-hidden="true">1</div>
-                <div class="step-heading">Cài đặt bộ cài x64</div>
-                <div class="step-text">Chạy <code>FreetonVPN-Setup-x64.exe</code> để cài app, dịch vụ <code>FreetonVPNService</code> và WireGuardNT một lần duy nhất.</div>
+          <!-- Windows Panel -->
+          <div role="tabpanel" class="platform-panel" id="panel-windows" data-platform-panel="windows" aria-labelledby="tab-windows" tabindex="0">
+            <div class="download-main-card">
+              <div class="download-head">
+                <div class="download-title-group">
+                  <h3>Freeton VPN cho Windows (NSIS x64)</h3>
+                  <p class="download-req">Windows 10 / Windows 11 · 64-bit · Đóng gói sẵn WireGuardNT</p>
+                </div>
+                <div class="download-actions">
+                  <a href="https://github.com/datpusheen/FreetonVPN/releases/download/v3.4.1/FreetonVPN-Setup-x64.exe" class="btn btn-primary" data-win-download>
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                    <span>Tải bản Windows</span>
+                  </a>
+                  <a href="https://github.com/datpusheen/FreetonVPN/releases/tag/v3.4.1" target="_blank" rel="noopener" class="btn btn-ghost" data-release-page>
+                    <span>Xem Release</span>
+                  </a>
+                </div>
               </div>
 
-              <div class="step-card reveal reveal-up">
-                <div class="step-num" aria-hidden="true">2</div>
-                <div class="step-heading">Đăng nhập tài khoản Proton</div>
-                <div class="step-text">Nhập Email/Mật khẩu Proton (SRP + 2FA) trực tiếp trong app và hoàn tất WebView2 CAPTCHA nếu được yêu cầu.</div>
+              <div class="spec-grid">
+                <div class="spec-cell">
+                  <div class="spec-label">Tên tệp cài đặt</div>
+                  <div class="spec-value" data-win-filename>FreetonVPN-Setup-x64.exe</div>
+                </div>
+                <div class="spec-cell">
+                  <div class="spec-label">Phiên bản</div>
+                  <div class="spec-value tabular">v<span data-site-version>3.4.1</span></div>
+                </div>
+                <div class="spec-cell">
+                  <div class="spec-label">Dung lượng</div>
+                  <div class="spec-value tabular" data-win-size>Đang đồng bộ...</div>
+                </div>
               </div>
 
-              <div class="step-card reveal reveal-up">
-                <div class="step-num" aria-hidden="true">3</div>
-                <div class="step-heading">Gạt công tắc &amp; Kết nối</div>
-                <div class="step-text">Chọn máy chủ (hoặc để tự động chọn node tối ưu) và gạt công tắc — không hỏi UAC mỗi lần bật/tắt!</div>
+              <div class="checksum-box">
+                <div class="checksum-text">
+                  <div class="checksum-label">Mã kiểm tra SHA-256</div>
+                  <code class="checksum-code" data-win-sha256>Đang đồng bộ từ GitHub Release...</code>
+                </div>
+                <button type="button" class="btn btn-secondary btn-icon" data-win-copy>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+                  <span>Sao chép</span>
+                </button>
               </div>
+
+              <p class="security-note">
+                <strong>Lưu ý Windows SmartScreen:</strong> Bản cài đặt chưa ký chứng chỉ thương mại (EV Code Signing) nên Windows có thể hiển thị cảnh báo lần đầu. Hãy kiểm tra khớp mã <code>SHA-256</code> rồi chọn <em>More info → Run anyway</em>.
+              </p>
+            </div>
+          </div>
+
+          <!-- Android Panel -->
+          <div role="tabpanel" class="platform-panel" id="panel-android" data-platform-panel="android" aria-labelledby="tab-android" hidden="until-found">
+            <div class="download-main-card">
+              <div class="download-head">
+                <div class="download-title-group">
+                  <h3>Freeton VPN cho Android (APK)</h3>
+                  <p class="download-req">Android 10+ (API 29+) · arm64-v8a / armeabi-v7a · versionCode 2</p>
+                </div>
+                <div class="download-actions">
+                  <a href="https://github.com/datpusheen/FreetonVPN/releases/download/v3.4.1/FreetonVPN-android-release.apk" class="btn btn-primary" data-android-download>
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                    <span>Tải bản Android (.apk)</span>
+                  </a>
+                  <a href="https://github.com/datpusheen/FreetonVPN/releases/tag/v3.4.1" target="_blank" rel="noopener" class="btn btn-ghost" data-release-page>
+                    <span>Xem Release</span>
+                  </a>
+                </div>
+              </div>
+
+              <div class="spec-grid">
+                <div class="spec-cell">
+                  <div class="spec-label">Tên gói cài đặt</div>
+                  <div class="spec-value" data-android-filename>FreetonVPN-android-release.apk</div>
+                </div>
+                <div class="spec-cell">
+                  <div class="spec-label">Phiên bản</div>
+                  <div class="spec-value tabular">v<span data-site-version>3.4.1</span> (code 2)</div>
+                </div>
+                <div class="spec-cell">
+                  <div class="spec-label">Dung lượng</div>
+                  <div class="spec-value tabular" data-android-size>Đang đồng bộ...</div>
+                </div>
+              </div>
+
+              <div class="checksum-box">
+                <div class="checksum-text">
+                  <div class="checksum-label">Mã kiểm tra SHA-256</div>
+                  <code class="checksum-code" data-android-sha256>Đang đồng bộ từ GitHub Release...</code>
+                </div>
+                <button type="button" class="btn btn-secondary btn-icon" data-android-copy>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+                  <span>Sao chép</span>
+                </button>
+              </div>
+
+              <p class="security-note">
+                <strong>Lưu ý cài đặt APK ngoài Play Store:</strong> Cấp quyền cài đặt từ nguồn không xác định khi Android yêu cầu; nâng cấp từ <code>v3.4.0</code> sẽ cài đè trực tiếp và giữ nguyên toàn bộ tài khoản cùng cấu hình.
+              </p>
             </div>
           </div>
         </div>
@@ -433,341 +423,240 @@
     </section>
 
     <!-- ==========================================================================
-         Release Notes Section
+         3-Step Setup Guide
+         ========================================================================== -->
+    <section class="section section-alt" id="guide">
+      <div class="container">
+        <div class="section-header reveal">
+          <h2 class="section-title">Bắt đầu trong 3 bước</h2>
+          <p class="section-subtitle">
+            Không bắt buộc tạo tài khoản để sử dụng. Mở lên là kết nối được ngay.
+          </p>
+        </div>
+
+        <div class="guide-grid">
+          <article class="guide-step reveal">
+            <span class="step-badge" aria-hidden="true">1</span>
+            <h3>Cài đặt đúng nền tảng</h3>
+            <p>
+              Tải <code>FreetonVPN-Setup-x64.exe</code> trên Windows 10/11 hoặc <code>FreetonVPN-android-release.apk</code> trên Android 10+. Kiểm tra nhanh mã SHA-256 trước khi chạy.
+            </p>
+          </article>
+
+          <article class="guide-step reveal">
+            <span class="step-badge" aria-hidden="true">2</span>
+            <h3>Bật WARP 1 chạm hoặc Proton</h3>
+            <p>
+              Nhấn kết nối <strong>Cloudflare WARP</strong> để dùng ngay không cần đăng nhập. Khi muốn chọn từng máy chủ quốc gia hoặc bật Chế độ Game, đăng nhập tài khoản Proton VPN Free.
+            </p>
+          </article>
+
+          <article class="guide-step reveal">
+            <span class="step-badge" aria-hidden="true">3</span>
+            <h3>Tùy biến &amp; giữ luôn mới</h3>
+            <p>
+              Chọn bảng màu (Xanh ngọc, Tím, OLED), bật <em>Start minimized</em> trên Windows nếu muốn ẩn xuống khay hệ thống, và nhận thông báo cập nhật xác thực SHA-256 tự động.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==========================================================================
+         Release Notes
          ========================================================================== -->
     <section class="section" id="releases">
       <div class="container">
-        <div class="section-header reveal reveal-up">
-          <div class="badge badge-purple">Nhật ký phiên bản</div>
-          <h2 class="section-title">Lịch sử phát triển &amp; <span class="gradient-text">Release Notes</span></h2>
+        <div class="section-header reveal">
+          <h2 class="section-title">Lịch sử phát hành</h2>
           <p class="section-subtitle">
-            Theo dõi các bước tiến và cập nhật tính năng mới nhất của Freeton VPN qua từng giai đoạn phát triển.
+            Theo dõi các cải tiến chính giữa Windows x64 và Android 10+ qua từng phiên bản.
           </p>
         </div>
 
-        <div class="release-timeline stagger-group">
-          <!-- Current v3.0.2 build -->
-          <div class="release-item reveal reveal-up">
-            <div class="release-marker" aria-hidden="true"></div>
-            <div class="release-card">
-              <div class="release-card-header">
-                <div class="release-version-row">
-                  <span class="release-ver">Freeton VPN v<span data-site-version>3.0.2</span></span>
-                  <span class="badge badge-green">Bản Rust mới nhất</span>
-                </div>
-                <span class="release-date" data-site-build-date>27/11/2026</span>
+        <div class="release-timeline">
+          <article class="release-card latest reveal">
+            <div class="release-card-header">
+              <div class="release-version-row">
+                <span class="release-ver">Freeton VPN v3.4.1</span>
+                <span class="release-tag release-tag-current">Mới nhất · Windows &amp; Android</span>
               </div>
-
-              <ul class="release-list" data-release-notes>
-                <li>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                  <span><strong>Cập nhật trực tiếp trong app:</strong> Trỏ manifest mặc định sang nhánh <code>master</code> và đọc trực tiếp <code>digest</code> SHA-256 từ GitHub Releases API để tải cài đặt ngay trong app.</span>
-                </li>
-                <li>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                  <span><strong>Lọc &amp; render Changelog gọn đẹp:</strong> Tự động lọc Markdown thô khi lấy từ GitHub Release, tách nhóm tiêu đề và xuống dòng gọn trong popup cập nhật.</span>
-                </li>
-              </ul>
-              <a class="release-page-link" data-release-page href="https://github.com/datpusheen/FreetonVPN/releases" target="_blank" rel="noopener">Xem release notes đầy đủ trên GitHub ↗</a>
+              <span class="release-date" data-site-build-date>2026-12-26</span>
             </div>
-          </div>
 
-          <!-- Release v3.0.1 -->
-          <div class="release-item past reveal reveal-up">
-            <div class="release-marker" aria-hidden="true"></div>
-            <div class="release-card">
-              <div class="release-card-header">
-                <div class="release-version-row">
-                  <span class="release-ver">Freeton VPN v3.0.1</span>
-                  <span class="badge">UI &amp; Drag Fix</span>
-                </div>
-                <span class="release-date">26/11/2026</span>
+            <ul class="release-list" data-release-notes>
+              <li>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                <span><strong>Tối ưu màn hình Cài đặt Hệ thống:</strong> Bo góc đồng tâm khi di chuột, hộp chọn Bảng màu (Material 3) tròn nổi bật, thu gọn mặc định các mục WireGuard &amp; Dịch vụ nền và căn thẳng hàng gọn gàng các nút thao tác.</span>
+              </li>
+              <li>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                <span><strong>Chuẩn hóa Chế độ Game:</strong> Windows và Android dùng chung duy nhất danh mục <code>games-catalog.json</code> động gắn nhãn nền tảng (<code>pc</code> / <code>mobile</code>).</span>
+              </li>
+              <li>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                <span><strong>Khởi động thu nhỏ (Start minimized):</strong> Tự ẩn xuống khay hệ thống Windows khi khởi động cùng máy, tạm dừng vẽ giao diện nền để tiết kiệm tài nguyên.</span>
+              </li>
+              <li>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                <span><strong>Phát hành gộp đa nền tảng:</strong> Đóng gói chung bộ cài Windows x64 và APK Android 10+ (<code>versionCode 2</code>) trong một Release ổn định duy nhất.</span>
+              </li>
+            </ul>
+          </article>
+
+          <article class="release-card reveal">
+            <div class="release-card-header">
+              <div class="release-version-row">
+                <span class="release-ver">Freeton VPN v3.4.0</span>
+                <span class="release-tag">Flutter M3 &amp; Android gốc</span>
               </div>
-
-              <ul class="release-list">
-                <li>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                  <span><strong>Kéo cửa sổ mượt mà:</strong> Chuyển cơ chế kéo trên thanh tiêu đề sang Win32 trực tiếp (<code>GetCursorPos</code> + <code>SetWindowPos</code>), bỏ modal loop gây khựng.</span>
-                </li>
-                <li>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                  <span><strong>Căn chỉnh đối xứng UI:</strong> Cân bằng khoảng cách, lề và hàng nút đáy trên Top Bar, Home, Login/SRP, Drawer và các hộp thoại.</span>
-                </li>
-                <li>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                  <span><strong>Dev Mode Update URL:</strong> Bổ sung ô nhập <code>Update Manifest URL</code> ẩn trong Cài đặt Dev Mode để kiểm thử cập nhật cục bộ.</span>
-                </li>
-              </ul>
+              <span class="release-date">2026-12-12</span>
             </div>
-          </div>
 
-          <!-- Release v3.0.0 -->
-          <div class="release-item past reveal reveal-up">
-            <div class="release-marker" aria-hidden="true"></div>
-            <div class="release-card">
-              <div class="release-card-header">
-                <div class="release-version-row">
-                  <span class="release-ver">Freeton VPN v3.0.0</span>
-                  <span class="badge">Rust Rewrite</span>
-                </div>
-                <span class="release-date">26/11/2026</span>
+            <ul class="release-list">
+              <li>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                <span><strong>Chuyển giao diện sang Flutter Material 3:</strong> Đồng bộ một codebase giao diện và lõi Rust cho cả Windows x64 và Android 10+.</span>
+              </li>
+              <li>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                <span><strong>Cloudflare WARP 1 chạm &amp; Địa cầu 3D:</strong> Cho phép kết nối ngay không cần tài khoản Proton, kết hợp trực quan hóa node trên quả địa cầu tương tác.</span>
+              </li>
+              <li>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                <span><strong>Android VpnService &amp; tự cập nhật APK:</strong> Hỗ trợ tự tải và xác thực SHA-256 trước khi cài đặt bản cập nhật mới ngay trong ứng dụng.</span>
+              </li>
+            </ul>
+          </article>
+
+          <article class="release-card reveal">
+            <div class="release-card-header">
+              <div class="release-version-row">
+                <span class="release-ver">Freeton VPN v3.0.x</span>
+                <span class="release-tag">Nền tảng Rust Native</span>
               </div>
-
-              <ul class="release-list">
-                <li>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                  <span><strong>Viết lại hoàn toàn bằng Rust gốc (x64):</strong> Giao diện <code>eframe/egui</code> khởi động tức thì, siêu nhẹ, loại bỏ hoàn toàn Python/Playwright/PyInstaller.</span>
-                </li>
-                <li>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                  <span><strong>Dịch vụ nền &amp; WireGuardNT tích hợp:</strong> <code>FreetonVPNService.exe</code> kết hợp <code>tunnel.dll</code> + <code>wireguard.dll</code> — bật/tắt VPN không hỏi UAC và đọc thống kê driver trực tiếp.</span>
-                </li>
-                <li>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                  <span><strong>Xác thực Proton SRP &amp; WebView2 CAPTCHA:</strong> Kiểm tra chữ ký OpenPGP modulus thuần Rust, hỗ trợ 2FA và modal WebView2 CAPTCHA an toàn.</span>
-                </li>
-                <li>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                  <span><strong>Auto-Updater SHA-256 &amp; Bộ cài NSIS:</strong> Kiểm tra SHA-256 nghiêm ngặt qua <code>version-rust.json</code> trước khi cài đặt nâng cấp.</span>
-                </li>
-              </ul>
+              <span class="release-date">11/2026</span>
             </div>
-          </div>
 
-          <!-- Release v2.4.3 -->
-          <div class="release-item past reveal reveal-up">
-            <div class="release-marker" aria-hidden="true"></div>
-            <div class="release-card">
-              <div class="release-card-header">
-                <div class="release-version-row">
-                  <span class="release-ver">Freeton VPN v2.4.3</span>
-                  <span class="badge">Legacy Python</span>
-                </div>
-                <span class="release-date">12/10/2026</span>
-              </div>
-
-              <ul class="release-list">
-                <li>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                  <span><strong>Xác minh kết nối chặt hơn:</strong> Chỉ báo kết nối sau khi xác minh handshake đúng peer và DNS qua tunnel.</span>
-                </li>
-                <li>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                  <span><strong>Luồng kết nối ổn định hơn:</strong> Chặn thao tác trùng, chờ service cũ kết thúc và dọn tunnel khi kết nối thất bại.</span>
-                </li>
-                <li>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                  <span><strong>Danh sách máy chủ mượt hơn:</strong> Cache, gộp ping trùng IP và giữ lựa chọn thủ công khi quét nền.</span>
-                </li>
-              </ul>
-            </div>
-          </div>
-
-          <!-- Release v2.2 -->
-          <div class="release-item past reveal reveal-up">
-            <div class="release-marker" aria-hidden="true"></div>
-            <div class="release-card">
-              <div class="release-card-header">
-                <div class="release-version-row">
-                  <span class="release-ver">Freeton VPN v2.2</span>
-                  <span class="badge">Stable</span>
-                </div>
-                <span class="release-date">31/08/2026</span>
-              </div>
-
-              <ul class="release-list">
-                <li>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                  <span><strong>Login Gate Screen:</strong> Bổ sung màn hình đăng nhập hỗ trợ SRP tài khoản/mật khẩu + 2FA.</span>
-                </li>
-                <li>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                  <span><strong>Giao diện Rounded Squircle &amp; iOS Pill Toggle:</strong> Thiết kế bo góc mềm mại và công tắc viên thuốc mượt mà.</span>
-                </li>
-                <li>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                  <span><strong>Phát hiện server tối ưu:</strong> Tự động chọn node tốt nhất theo ping và tải.</span>
-                </li>
-              </ul>
-            </div>
-          </div>
-
-          <!-- Release v2.1 -->
-          <div class="release-item past reveal reveal-up">
-            <div class="release-marker" aria-hidden="true"></div>
-            <div class="release-card">
-              <div class="release-card-header">
-                <div class="release-version-row">
-                  <span class="release-ver">Freeton VPN v2.1</span>
-                  <span class="badge">WireGuard Auto</span>
-                </div>
-                <span class="release-date">Tháng 07/2026</span>
-              </div>
-
-              <ul class="release-list">
-                <li>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                  <span><strong>WireGuard Service Integration:</strong> Tự động khởi chạy và điều khiển dịch vụ Windows Service <code>WireGuardTunnel$FreetonVPN</code> trực tiếp.</span>
-                </li>
-                <li>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                  <span><strong>Tự động tạo Key WireGuard:</strong> Kết nối API Proton để tự động sinh khóa phiên X25519 và cấu hình tệp <code>.conf</code> chuẩn xác.</span>
-                </li>
-                <li>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                  <span><strong>Khay hệ thống (System Tray):</strong> Bổ sung khả năng thu nhỏ cửa sổ xuống khay hệ thống, chạy ngầm tiện lợi.</span>
-                </li>
-              </ul>
-            </div>
-          </div>
-
-          <!-- Release v2.0 -->
-          <div class="release-item past reveal reveal-up">
-            <div class="release-marker" aria-hidden="true"></div>
-            <div class="release-card">
-              <div class="release-card-header">
-                <div class="release-version-row">
-                  <span class="release-ver">Freeton VPN v2.0</span>
-                  <span class="badge">First GUI</span>
-                </div>
-                <span class="release-date">Tháng 06/2026</span>
-              </div>
-
-              <ul class="release-list">
-                <li>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                  <span>Ra mắt giao diện người dùng đồ họa Desktop GUI Dark Theme đầu tiên.</span>
-                </li>
-                <li>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                  <span>Tích hợp tính năng đo Ping ICMP đa luồng thời gian thực cho từng node.</span>
-                </li>
-              </ul>
-            </div>
-          </div>
+            <ul class="release-list">
+              <li>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                <span>Viết lại toàn bộ lõi bằng Rust x64 kèm dịch vụ nền <code>FreetonVPNService</code> điều khiển WireGuardNT không hỏi UAC lặp lại.</span>
+              </li>
+              <li>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                <span>Hoàn thiện đăng nhập Proton SRP 2FA, WebView2 CAPTCHA và bộ cài NSIS kèm auto-updater xác thực SHA-256.</span>
+              </li>
+            </ul>
+          </article>
         </div>
       </div>
     </section>
 
     <!-- ==========================================================================
-         Credits & Legal Disclaimer Section
+         Credits & Legal Disclaimer
          ========================================================================== -->
-    <section class="section" id="credits" style="background: rgba(0,0,0,0.2);">
+    <section class="section section-alt" id="credits">
       <div class="container">
-        <div class="section-header reveal reveal-up">
-          <div class="badge">Ghi nhận đóng góp</div>
-          <h2 class="section-title">Tác giả &amp; <span class="gradient-text">Tuyên bố Pháp lý</span></h2>
+        <div class="section-header reveal">
+          <h2 class="section-title">Tác giả &amp; Tuyên bố Pháp lý</h2>
           <p class="section-subtitle">
-            Thông tin bản quyền tác giả và nền tảng công nghệ cấu thành Freeton VPN v3.0.0.
+            Dự án mã nguồn mở phát hành theo giấy phép <code>GPL-3.0-or-later</code>, không thu thập dữ liệu người dùng.
           </p>
         </div>
 
-        <div class="credits-wrapper">
-          <div class="credits-grid stagger-group">
-            <!-- Author Card -->
-            <div class="credit-card reveal reveal-up">
-              <div class="author-header">
-                <div class="author-avatar" aria-hidden="true">P</div>
-                <div class="author-info">
-                  <h3>pishun (@datpusheen)</h3>
-                  <p>Nhà phát triển chính &amp; Tác giả dự án Freeton VPN</p>
-                </div>
-              </div>
-              <p style="font-size: 0.9rem;">
-                Dự án được xây dựng với mục tiêu mang đến cho cộng đồng công cụ kết nối mạng riêng ảo mã nguồn mở, an toàn, ổn định và không thu thập dữ liệu cá nhân.
-              </p>
+        <div class="credits-grid">
+          <article class="credit-card reveal">
+            <div class="author-header">
+              <div class="author-avatar" aria-hidden="true">P</div>
               <div>
-                <a href="https://github.com/datpusheen/FreetonVPN" target="_blank" rel="noopener" class="btn btn-outline btn-sm">
-                  <span>Theo dõi trên GitHub</span>
-                </a>
+                <h3>pishun (@datpusheen)</h3>
+                <p>Nhà phát triển chính &amp; Tác giả Freeton VPN</p>
               </div>
             </div>
-
-            <!-- Technologies Card -->
-            <div class="credit-card reveal reveal-up">
-              <h3 style="font-size:1.15rem; margin-bottom: 0.5rem;">Công nghệ &amp; Thư viện sử dụng</h3>
-              <p style="font-size: 0.85rem; color:var(--text-muted); margin-bottom: 1rem;">
-                Nền tảng mã nguồn mở cấu thành phiên bản Rust v3.0.0:
-              </p>
-              <div class="tech-tags">
-                <span class="tech-tag">Rust (x64)</span>
-                <span class="tech-tag">egui / eframe</span>
-                <span class="tech-tag">WireGuardNT (tunnel.dll)</span>
-                <span class="tech-tag">Proton SRP &amp; OpenPGP</span>
-                <span class="tech-tag">WebView2 (CAPTCHA)</span>
-                <span class="tech-tag">Windows Service</span>
-                <span class="tech-tag">Windows Credential Manager</span>
-                <span class="tech-tag">NSIS Installer</span>
-              </div>
+            <p>
+              Xây dựng công cụ kết nối mạng riêng ảo gọn nhẹ, minh bạch mã nguồn và kiểm chứng toàn vẹn từng bản phát hành trên cả Windows và Android.
+            </p>
+            <div>
+              <a href="https://github.com/datpusheen/FreetonVPN" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">
+                <span>Xem kho mã nguồn GitHub</span>
+              </a>
             </div>
-          </div>
+          </article>
 
-          <!-- Legal Disclaimer Box -->
-          <div class="disclaimer-card reveal reveal-up">
-            <div class="disclaimer-icon" aria-hidden="true">!</div>
-            <div class="disclaimer-content">
-              <h3>TUYÊN BỐ PHÁP LÝ &amp; MIỄN TRỪ TRÁCH NHIỆM (LEGAL DISCLAIMER)</h3>
-              <p>
-                <strong>Freeton VPN</strong> là một dự án mã nguồn mở độc lập và <strong>KHÔNG</strong> thuộc sở hữu, <strong>KHÔNG</strong> liên kết, cũng như <strong>KHÔNG</strong> được ủy quyền hay tài trợ bởi Proton AG hoặc Proton VPN. Tất cả tên nhãn hiệu, logo và thương hiệu liên quan (bao gồm Proton, Proton VPN, WireGuard) đều thuộc quyền sở hữu của các chủ sở hữu tương ứng. Phần mềm được cung cấp dưới dạng <em>"AS IS"</em> (nguyên trạng) nhằm mục đích học tập và nghiên cứu công nghệ.
-              </p>
+          <article class="credit-card reveal">
+            <h3>Nền tảng công nghệ v3.4.1</h3>
+            <p>Các thành phần mã nguồn mở cốt lõi tạo nên Freeton VPN:</p>
+            <div class="tech-tags">
+              <span class="tech-tag">Rust (Core &amp; Engine)</span>
+              <span class="tech-tag">Flutter Material 3</span>
+              <span class="tech-tag">WireGuardNT (Windows)</span>
+              <span class="tech-tag">Android VpnService &amp; JNI</span>
+              <span class="tech-tag">Cloudflare WARP API</span>
+              <span class="tech-tag">Proton SRP &amp; WebView2</span>
+              <span class="tech-tag">NSIS Installer</span>
+              <span class="tech-tag">GPL-3.0-or-later</span>
             </div>
+          </article>
+        </div>
+
+        <div class="disclaimer-card reveal">
+          <svg class="disclaimer-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+          <div>
+            <h3>Tuyên bố pháp lý &amp; Miễn trừ trách nhiệm</h3>
+            <p>
+              <strong>Freeton VPN</strong> là phần mềm mã nguồn mở độc lập theo giấy phép <strong>GPL-3.0-or-later</strong>, <strong>không</strong> thuộc sở hữu, <strong>không</strong> liên kết và <strong>không</strong> được tài trợ bởi Proton AG hay Cloudflare Inc. Mọi nhãn hiệu liên quan (Proton, Proton VPN, Cloudflare, WARP, WireGuard) thuộc quyền sở hữu của chủ sở hữu tương ứng.
+            </p>
           </div>
         </div>
       </div>
     </section>
   </main>
 
-  <!-- ==========================================================================
-       Site Footer
-       ========================================================================== -->
-  <footer class="site-footer reveal reveal-up">
+  <footer class="site-footer">
     <div class="container">
       <div class="footer-grid">
-        <div class="footer-brand">
+        <div>
           <div class="brand-logo">
-            <img src="assets/images/logo.png" alt="Freeton VPN Logo" width="38" height="38" />
+            <img src="assets/images/logo.png" alt="Logo Freeton VPN" width="34" height="34" />
             <span>Freeton VPN</span>
           </div>
           <p class="footer-desc">
-            Client WireGuard Desktop viết bằng Rust siêu nhẹ, tự động chọn node tối ưu cho các cụm máy chủ Proton VPN Free.
+            Ứng dụng VPN mã nguồn mở đa nền tảng cho Windows 10/11 x64 và Android 10+, phát triển bằng Rust và Flutter Material 3.
           </p>
         </div>
 
         <div class="footer-col">
-          <h2>Liên kết nhanh</h2>
+          <p class="footer-heading">Liên kết nhanh</p>
           <ul class="footer-links">
             <li><a href="#features">Tính năng nổi bật</a></li>
-            <li><a href="#download">Tải xuống (Windows x64)</a></li>
+            <li><a href="#download">Tải xuống (Windows &amp; Android)</a></li>
+            <li><a href="#guide">Hướng dẫn bắt đầu</a></li>
             <li><a href="#releases">Release Notes</a></li>
-            <li><a href="#credits">Credits &amp; Tác giả</a></li>
           </ul>
         </div>
 
         <div class="footer-col">
-          <h2>Dự án &amp; Cộng đồng</h2>
+          <p class="footer-heading">Dự án &amp; Giấy phép</p>
           <ul class="footer-links">
             <li><a href="https://github.com/datpusheen/FreetonVPN" target="_blank" rel="noopener">Mã nguồn GitHub</a></li>
             <li><a href="https://github.com/datpusheen/FreetonVPN/releases" target="_blank" rel="noopener">GitHub Releases</a></li>
-            <li><a href="#credits">Tuyên bố pháp lý</a></li>
+            <li><a href="#credits">Credits &amp; Pháp lý</a></li>
           </ul>
         </div>
       </div>
 
       <div class="footer-bottom">
-        <div>
-          <span>© 2026 <strong>Freeton VPN</strong> by pishun. All rights reserved.</span>
-        </div>
-        <button type="button" class="back-to-top">
+        <span>© 2026 <strong>Freeton VPN</strong> by pishun · GPL-3.0-or-later</span>
+        <button type="button" class="back-to-top" id="backToTop">
           <span>Lên đầu trang</span>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="18 15 12 9 6 15"></polyline></svg>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="18 15 12 9 6 15"></polyline></svg>
         </button>
       </div>
     </div>
   </footer>
 
-  <div class="toast-container" role="status" aria-live="polite" aria-atomic="true"></div>
-
-  <!-- JavaScript -->
+  <div class="toast-container" id="toastContainer" role="status" aria-live="polite" aria-atomic="true"></div>
   <script src="assets/js/main.js"></script>
 </body>
 </html>

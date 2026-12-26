@@ -1,24 +1,26 @@
 {
   "product": "Freeton VPN",
   "author": "pishun",
-  "ui_version": "3.0.2",
-  "ui_build_date": "2026-11-27",
-  "published_version": "3.0.2",
-  "published_date": "2026-11-27",
-  "release_status": "published",
-  "installer_filename": "FreetonVPN-Setup-x64.exe",
-  "installer_size_bytes": 8451352,
-  "installer_sha256": "b243104c82d7c6b080e9aae596f3fb8c3e503949be19ff38eb64451b9597f3be",
-  "download_url": "https://github.com/datpusheen/FreetonVPN/releases/download/v3.0.2/FreetonVPN-Setup-x64.exe",
-  "version_manifest_url": "https://raw.githubusercontent.com/datpusheen/FreetonVPN/refs/heads/master/version-rust.json",
+  "version": "3.4.1",
+  "release_date": "2026-12-26",
+  "license": "GPL-3.0-or-later",
+  "release_url": "https://github.com/datpusheen/FreetonVPN/releases/tag/v3.4.1",
   "source_url": "https://github.com/datpusheen/FreetonVPN",
-  "local_build_url": "https://github.com/datpusheen/FreetonVPN/releases",
-  "platform": "Windows 10/11 · 64-bit",
-  "features": [
-    "Rust native x64 (egui/eframe)",
-    "FreetonVPNService + WireGuardNT",
-    "Proton SRP 2FA + WebView2 CAPTCHA",
-    "ICMP Auto Ping & node scoring",
-    "SHA-256 verified auto-updater"
-  ]
+  "windows": {
+    "filename": "FreetonVPN-Setup-x64.exe",
+    "size_bytes": 0,
+    "sha256": "",
+    "download_url": "https://github.com/datpusheen/FreetonVPN/releases/download/v3.4.1/FreetonVPN-Setup-x64.exe",
+    "manifest_url": "https://raw.githubusercontent.com/datpusheen/FreetonVPN/refs/heads/master/version-rust.json",
+    "os_requirement": "Windows 10 / Windows 11 (64-bit)"
+  },
+  "android": {
+    "filename": "FreetonVPN-android-release.apk",
+    "version_code": 2,
+    "size_bytes": 0,
+    "sha256": "",
+    "download_url": "https://github.com/datpusheen/FreetonVPN/releases/download/v3.4.1/FreetonVPN-android-release.apk",
+    "manifest_url": "https://raw.githubusercontent.com/datpusheen/FreetonVPN/refs/heads/master/version-android.json",
+    "os_requirement": "Android 10+ (API 29+, arm64-v8a / armeabi-v7a)"
+  }
 }

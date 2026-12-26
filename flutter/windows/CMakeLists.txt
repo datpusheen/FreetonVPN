@@ -106,3 +106,11 @@ install(DIRECTORY "${PROJECT_BUILD_DIR}/${FLUTTER_ASSET_DIR_NAME}"
 install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   CONFIGURATIONS Profile;Release
   COMPONENT Runtime)
+
+# Keep sibling freeton-bridge.exe in sync when a compiled Rust bridge binary exists.
+set(FREETON_BRIDGE_RELEASE_EXE "${CMAKE_CURRENT_SOURCE_DIR}/../../rust/target/release/freeton-bridge.exe")
+if(EXISTS "${FREETON_BRIDGE_RELEASE_EXE}")
+  install(FILES "${FREETON_BRIDGE_RELEASE_EXE}"
+    DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+    COMPONENT Runtime)
+endif()

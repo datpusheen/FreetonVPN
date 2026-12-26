@@ -78,6 +78,7 @@ class ClientConfigModel {
     this.allowLanAccess = false,
     this.excludedIps = '',
     this.uiTheme = FreetonThemeMode.teal,
+    this.startMinimized = false,
   });
 
   final String privateKey;
@@ -93,6 +94,7 @@ class ClientConfigModel {
   final bool allowLanAccess;
   final String excludedIps;
   final FreetonThemeMode uiTheme;
+  final bool startMinimized;
 
   ClientConfigModel copyWith({
     String? privateKey,
@@ -108,6 +110,7 @@ class ClientConfigModel {
     bool? allowLanAccess,
     String? excludedIps,
     FreetonThemeMode? uiTheme,
+    bool? startMinimized,
   }) {
     return ClientConfigModel(
       privateKey: privateKey ?? this.privateKey,
@@ -123,6 +126,7 @@ class ClientConfigModel {
       allowLanAccess: allowLanAccess ?? this.allowLanAccess,
       excludedIps: excludedIps ?? this.excludedIps,
       uiTheme: uiTheme ?? this.uiTheme,
+      startMinimized: startMinimized ?? this.startMinimized,
     );
   }
 
@@ -141,6 +145,7 @@ class ClientConfigModel {
       allowLanAccess: (json['allow_lan_access'] as bool?) ?? false,
       excludedIps: (json['excluded_ips'] as String?) ?? '',
       uiTheme: FreetonThemeMode.fromWire(json['ui_theme'] as String?),
+      startMinimized: (json['start_minimized'] as bool?) ?? false,
     );
   }
 
@@ -158,6 +163,7 @@ class ClientConfigModel {
         'allow_lan_access': allowLanAccess,
         'excluded_ips': excludedIps,
         'ui_theme': uiTheme.wireName,
+        'start_minimized': startMinimized,
       };
 }
 
@@ -852,7 +858,7 @@ class InitStateEvent extends BridgeEvent {
     this.platform = 'windows',
     this.capabilities = PlatformCapabilitiesModel.desktopDefault,
     this.gameCatalogMeta,
-    this.appVersion = '3.3.0',
+    this.appVersion = '3.4.1',
     this.clientConfig = const ClientConfigModel(),
     this.startupEnabled = false,
     this.gameCatalog = const [],
@@ -916,7 +922,7 @@ class InitStateEvent extends BridgeEvent {
       gameCatalogMeta: meta,
       isLoggedIn: (json['is_logged_in'] as bool?) ?? false,
       account: json['account'] as String?,
-      appVersion: (json['app_version'] as String?) ?? '3.3.0',
+      appVersion: (json['app_version'] as String?) ?? '3.4.1',
       uiTheme: theme,
       animationsEnabled: anim,
       windowsAccentRgb: rgb,

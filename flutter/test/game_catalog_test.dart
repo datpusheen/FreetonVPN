@@ -274,4 +274,103 @@ void main() {
     await tester.runAsync(ctrl.disposeController);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('Windows GameModeScreen defaults to PC filter, supports OR filter, badges, and all 4 themes',
+      (tester) async {
+    final bridge = _FakeBridge();
+    final ctrl = AppController(bridge, enablePolling: false);
+    await ctrl.initialize();
+
+    bridge.emit(
+      InitStateEvent.fromJson({
+        'type': 'init_state',
+        'platform': 'windows',
+        'capabilities': {
+          'tray': true,
+          'window_controls': true,
+          'windows_startup': true,
+          'service_repair': true,
+          'auto_install_update': true,
+          'dynamic_system_accent': true,
+        },
+        'game_catalog_meta': {
+          'source': 'remote',
+          'revision': 5,
+          'updated_at': '2026-12-25',
+        },
+        'is_logged_in': true,
+        'account': 'user@proton.me',
+        'ui_theme': 'teal',
+        'animations_enabled': false,
+        'servers': const [],
+        'game_catalog': [
+          {
+            'id': 'valorant',
+            'display_name': 'VALORANT',
+            'platforms': ['pc'],
+            'icon_url': null,
+            'servers': const [],
+          },
+          {
+            'id': 'pubg-mobile',
+            'display_name': 'PUBG Mobile',
+            'platforms': ['mobile'],
+            'icon_url': null,
+            'servers': const [],
+          },
+          {
+            'id': 'roblox',
+            'display_name': 'Roblox',
+            'platforms': ['pc', 'mobile'],
+            'icon_url': null,
+            'servers': const [],
+          },
+        ],
+      }),
+    );
+    await tester.pump();
+
+    for (final mode in FreetonThemeMode.values) {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildFreetonTheme(mode, animationsEnabled: false),
+          home: GameModeScreen(controller: ctrl),
+        ),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+    }
+
+    // Windows defaults strictly to 'pc': VALORANT & Roblox visible, mobile-only PUBG Mobile hidden.
+    expect(ctrl.activeGamePlatformFilter, {'pc'});
+    expect(find.text('VALORANT'), findsOneWidget);
+    expect(find.text('Roblox'), findsOneWidget);
+    expect(find.text('PUBG Mobile'), findsNothing);
+    expect(find.byIcon(Icons.desktop_windows_rounded), findsNWidgets(2));
+    expect(find.byIcon(Icons.smartphone_rounded), findsOneWidget);
+
+    // Guard: cannot uncheck the last checked platform ('pc').
+    await tester.tap(find.byKey(const Key('game_platform_filter_button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('game_filter_pc')));
+    await tester.pump();
+    expect(ctrl.activeGamePlatformFilter, {'pc'});
+
+    // Tick 'mobile' -> OR shows all 3 games.
+    await tester.tap(find.byKey(const Key('game_filter_mobile')));
+    await tester.pump();
+    // Dismiss the filter popup so list items are unblocked, then wait for missing asset errorBuilder.
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+    await tester.pump();
+    expect(ctrl.activeGamePlatformFilter, {'pc', 'mobile'});
+    expect(find.text('PUBG Mobile'), findsOneWidget);
+    expect(find.text('VALORANT'), findsOneWidget);
+    expect(find.text('Roblox'), findsOneWidget);
+    expect(find.byIcon(Icons.sports_esports_rounded), findsOneWidget);
+
+    await tester.runAsync(ctrl.disposeController);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }

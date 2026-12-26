@@ -161,10 +161,13 @@ class _GlobeWidgetState extends State<GlobeWidget> with SingleTickerProviderStat
   Duration _lastTick = Duration.zero;
   GlobeCountryMarker? _hovered;
   Offset? _hoverPos;
+  late List<GlobeCountryMarker> _markers;
+  bool _tickerModeEnabled = true;
 
   @override
   void initState() {
     super.initState();
+    _markers = buildCountryMarkers(widget.servers);
     final initial = cameraAnglesForLatLon(defaultRestLatDeg, defaultRestLonDeg);
     _yaw = initial.$1;
     _pitch = initial.$2;
@@ -173,8 +176,21 @@ class _GlobeWidgetState extends State<GlobeWidget> with SingleTickerProviderStat
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final enabled = TickerMode.valuesOf(context).enabled;
+    if (enabled != _tickerModeEnabled) {
+      _tickerModeEnabled = enabled;
+      _lastTick = Duration.zero;
+    }
+  }
+
+  @override
   void didUpdateWidget(covariant GlobeWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.servers, widget.servers)) {
+      _markers = buildCountryMarkers(widget.servers);
+    }
     _syncTargetFlight();
     if (oldWidget.animationsEnabled != widget.animationsEnabled) {
       _updateTicker();
@@ -192,7 +208,7 @@ class _GlobeWidgetState extends State<GlobeWidget> with SingleTickerProviderStat
   }
 
   void _syncTargetFlight() {
-    final markers = buildCountryMarkers(widget.servers);
+    final markers = _markers;
     final active = widget.tunnelRunning || widget.isConnecting;
     final targetSrv =
         active ? (widget.connectedServer ?? widget.selectedServer) : widget.selectedServer;
@@ -306,7 +322,7 @@ class _GlobeWidgetState extends State<GlobeWidget> with SingleTickerProviderStat
 
   @override
   Widget build(BuildContext context) {
-    final markers = buildCountryMarkers(widget.servers);
+    final markers = _markers;
     final active = widget.tunnelRunning || widget.isConnecting;
     final targetCoords = active
         ? (resolveMarkerTargetCoords(widget.connectedServer ?? widget.selectedServer, markers) ??
@@ -380,29 +396,31 @@ class _GlobeWidgetState extends State<GlobeWidget> with SingleTickerProviderStat
             child: Stack(
               fit: StackFit.expand,
               children: [
-                CustomPaint(
-                  painter: _GlobePainter(
-                    scheme: Theme.of(context).colorScheme,
-                    extra: Theme.of(context).extension<FreetonExtraColors>()!,
-                    yawRad: _yaw,
-                    pitchRad: _pitch,
-                    zoom: _zoom,
-                    markers: markers,
-                    userOrigin: widget.userOrigin,
-                    selectedCountry: widget.selectedServer?.country,
-                    selectedIsWarp: widget.selectedServer?.isWarp ?? false,
-                    connectedCountry: widget.connectedServer?.country,
-                    connectedIsWarp: widget.connectedServer?.isWarp ?? false,
-                    tunnelVerified: widget.tunnelVerified,
-                    tunnelRunning: widget.tunnelRunning,
-                    isConnecting: widget.isConnecting,
-                    arcTarget: targetCoords,
-                    arcProgress: _flightProgress,
-                    arcAlpha: _arcAlpha,
-                    landingPulse: _landingPulse,
-                    animTimeSecs: _animTimeSecs,
-                    animationsEnabled: widget.animationsEnabled,
-                    hoveredCountryCode: _hovered?.countryCode,
+                RepaintBoundary(
+                  child: CustomPaint(
+                    painter: GlobePainter(
+                      scheme: Theme.of(context).colorScheme,
+                      extra: Theme.of(context).extension<FreetonExtraColors>()!,
+                      yawRad: _yaw,
+                      pitchRad: _pitch,
+                      zoom: _zoom,
+                      markers: markers,
+                      userOrigin: widget.userOrigin,
+                      selectedCountry: widget.selectedServer?.country,
+                      selectedIsWarp: widget.selectedServer?.isWarp ?? false,
+                      connectedCountry: widget.connectedServer?.country,
+                      connectedIsWarp: widget.connectedServer?.isWarp ?? false,
+                      tunnelVerified: widget.tunnelVerified,
+                      tunnelRunning: widget.tunnelRunning,
+                      isConnecting: widget.isConnecting,
+                      arcTarget: targetCoords,
+                      arcProgress: _flightProgress,
+                      arcAlpha: _arcAlpha,
+                      landingPulse: _landingPulse,
+                      animTimeSecs: _animTimeSecs,
+                      animationsEnabled: widget.animationsEnabled,
+                      hoveredCountryCode: _hovered?.countryCode,
+                    ),
                   ),
                 ),
                 if (_hovered != null && _hoverPos != null)
@@ -438,8 +456,26 @@ class _GlobeWidgetState extends State<GlobeWidget> with SingleTickerProviderStat
   }
 }
 
-class _GlobePainter extends CustomPainter {
-  _GlobePainter({
+bool _sameMarkers(List<GlobeCountryMarker> a, List<GlobeCountryMarker> b) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    final ma = a[i];
+    final mb = b[i];
+    if (ma.countryCode != mb.countryCode ||
+        ma.lat != mb.lat ||
+        ma.lon != mb.lon ||
+        ma.bestPingMs != mb.bestPingMs ||
+        ma.isWarp != mb.isWarp) {
+      return false;
+    }
+  }
+  return true;
+}
+
+@visibleForTesting
+class GlobePainter extends CustomPainter {
+  GlobePainter({
     required this.scheme,
     required this.extra,
     required this.yawRad,
@@ -753,5 +789,27 @@ class _GlobePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _GlobePainter oldDelegate) => true;
+  bool shouldRepaint(covariant GlobePainter oldDelegate) {
+    return oldDelegate.scheme != scheme ||
+        oldDelegate.extra != extra ||
+        oldDelegate.yawRad != yawRad ||
+        oldDelegate.pitchRad != pitchRad ||
+        oldDelegate.zoom != zoom ||
+        !_sameMarkers(oldDelegate.markers, markers) ||
+        oldDelegate.userOrigin != userOrigin ||
+        oldDelegate.selectedCountry != selectedCountry ||
+        oldDelegate.selectedIsWarp != selectedIsWarp ||
+        oldDelegate.connectedCountry != connectedCountry ||
+        oldDelegate.connectedIsWarp != connectedIsWarp ||
+        oldDelegate.tunnelVerified != tunnelVerified ||
+        oldDelegate.tunnelRunning != tunnelRunning ||
+        oldDelegate.isConnecting != isConnecting ||
+        oldDelegate.arcTarget != arcTarget ||
+        oldDelegate.arcProgress != arcProgress ||
+        oldDelegate.arcAlpha != arcAlpha ||
+        oldDelegate.landingPulse != landingPulse ||
+        oldDelegate.animTimeSecs != animTimeSecs ||
+        oldDelegate.animationsEnabled != animationsEnabled ||
+        oldDelegate.hoveredCountryCode != hoveredCountryCode;
+  }
 }

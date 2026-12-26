@@ -1,8 +1,6 @@
 use freeton_core::api::{ServerNode, UserLocation};
 use freeton_core::game_catalog::{GameCatalogMeta, GameProfileEntry};
-use freeton_core::game_mode::{
-    DirectProbeResult, GameProbeProtocol, GameRecommendation, GameRegionGroup, GAME_CATALOG,
-};
+use freeton_core::game_mode::{DirectProbeResult, GameRecommendation};
 use freeton_core::storage::{ClientConfig, UiThemeMode};
 use freeton_core::updater::UpdateInfo;
 use freeton_core::warp::WarpProfile;
@@ -64,6 +62,8 @@ pub enum BridgeCommand {
         ui_theme: UiThemeMode,
         #[serde(default)]
         startup_enabled: Option<bool>,
+        #[serde(default)]
+        start_minimized: bool,
     },
     FetchWgKey,
     ImportWgConf,
@@ -232,6 +232,8 @@ pub struct ClientConfigPayload {
     pub allow_lan_access: bool,
     pub excluded_ips: String,
     pub ui_theme: UiThemeMode,
+    #[serde(default)]
+    pub start_minimized: bool,
 }
 
 impl From<&ClientConfig> for ClientConfigPayload {
@@ -250,6 +252,7 @@ impl From<&ClientConfig> for ClientConfigPayload {
             allow_lan_access: cfg.allow_lan_access,
             excluded_ips: cfg.excluded_ips.clone(),
             ui_theme: cfg.ui_theme,
+            start_minimized: cfg.start_minimized,
         }
     }
 }
@@ -312,39 +315,6 @@ pub fn game_catalog_entries_payload(entries: &[GameProfileEntry]) -> Vec<GamePro
                     probe_host: s.probe_host.clone(),
                     probe_port: s.probe_port,
                     protocol: s.protocol_str().to_owned(),
-                    latitude: s.latitude,
-                    longitude: s.longitude,
-                })
-                .collect(),
-        })
-        .collect()
-}
-
-pub fn game_catalog_payload() -> Vec<GameProfilePayload> {
-    GAME_CATALOG
-        .iter()
-        .map(|g| GameProfilePayload {
-            id: g.id.to_owned(),
-            display_name: g.display_name.to_owned(),
-            platforms: vec!["pc".to_owned()],
-            icon_url: None,
-            servers: g
-                .servers
-                .iter()
-                .map(|s| GameServerTargetPayload {
-                    id: s.id.to_owned(),
-                    display_name: s.display_name.to_owned(),
-                    region: match s.region {
-                        GameRegionGroup::Asia => "asia".to_owned(),
-                        GameRegionGroup::Europe => "europe".to_owned(),
-                        GameRegionGroup::Americas => "americas".to_owned(),
-                    },
-                    probe_host: s.probe_host.to_owned(),
-                    probe_port: s.probe_port,
-                    protocol: match s.protocol {
-                        GameProbeProtocol::HttpKeepAlive => "http_keep_alive".to_owned(),
-                        GameProbeProtocol::MinecraftSlp => "minecraft_slp".to_owned(),
-                    },
                     latitude: s.latitude,
                     longitude: s.longitude,
                 })

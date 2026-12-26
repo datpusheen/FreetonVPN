@@ -23,6 +23,7 @@ class DesktopShell extends StatefulWidget {
     this.onOpenSettings,
     this.onOpenAccounts,
     this.enableNativeWindowIntegration = false,
+    this.initialWindowHidden = false,
   });
 
   final AppController controller;
@@ -31,6 +32,7 @@ class DesktopShell extends StatefulWidget {
   final VoidCallback? onOpenSettings;
   final VoidCallback? onOpenAccounts;
   final bool enableNativeWindowIntegration;
+  final bool initialWindowHidden;
 
   @override
   State<DesktopShell> createState() => _DesktopShellState();
@@ -41,6 +43,16 @@ class _DesktopShellState extends State<DesktopShell> with WindowListener {
   StreamSubscription<TrayActionKind>? _traySub;
   bool _showingUpdateDialog = false;
   bool _showingErrorDialog = false;
+  late bool _windowHidden = widget.initialWindowHidden;
+
+  void _setWindowHidden(bool hidden) {
+    if (_windowHidden == hidden) return;
+    if (mounted) {
+      setState(() => _windowHidden = hidden);
+    } else {
+      _windowHidden = hidden;
+    }
+  }
 
   @override
   void initState() {
@@ -84,14 +96,31 @@ class _DesktopShellState extends State<DesktopShell> with WindowListener {
 
   @override
   void onWindowClose() {
+    _setWindowHidden(true);
     if (widget.enableNativeWindowIntegration) {
       unawaited(windowManager.hide());
     }
   }
 
+  @override
+  void onWindowMinimize() {
+    _setWindowHidden(true);
+  }
+
+  @override
+  void onWindowRestore() {
+    _setWindowHidden(false);
+  }
+
+  @override
+  void onWindowFocus() {
+    _setWindowHidden(false);
+  }
+
   Future<void> _handleTrayAction(TrayActionKind action) async {
     switch (action) {
       case TrayActionKind.openWindow:
+        _setWindowHidden(false);
         if (widget.enableNativeWindowIntegration) {
           await windowManager.show();
           await windowManager.focus();
@@ -99,12 +128,14 @@ class _DesktopShellState extends State<DesktopShell> with WindowListener {
       case TrayActionKind.toggleVpn:
         await widget.controller.toggleVpn();
       case TrayActionKind.openSettings:
+        _setWindowHidden(false);
         if (widget.enableNativeWindowIntegration) {
           await windowManager.show();
           await windowManager.focus();
         }
         if (mounted) _openSettings();
       case TrayActionKind.openAbout:
+        _setWindowHidden(false);
         if (widget.enableNativeWindowIntegration) {
           await windowManager.show();
           await windowManager.focus();
@@ -206,7 +237,10 @@ class _DesktopShellState extends State<DesktopShell> with WindowListener {
         final ctrl = widget.controller;
         return Scaffold(
           backgroundColor: scheme.surface,
-          body: Column(
+          body: TickerMode(
+            key: const Key('desktop_shell_ticker_mode'),
+            enabled: !_windowHidden,
+            child: Column(
             children: [
               SizedBox(
                 height: 48,
@@ -455,6 +489,7 @@ class _DesktopShellState extends State<DesktopShell> with WindowListener {
                 ),
               ),
             ],
+          ),
           ),
         );
       },

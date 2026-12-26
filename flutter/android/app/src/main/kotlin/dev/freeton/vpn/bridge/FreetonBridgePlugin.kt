@@ -28,6 +28,7 @@ class FreetonBridgePlugin(
     private val activity: Activity,
     private val onPickConf: (String) -> Unit,
     private val onShareConf: (String, String) -> Boolean,
+    private val onInstallApk: (String) -> String?,
 ) : MethodChannel.MethodCallHandler, EventChannel.StreamHandler, NativeHostCallback {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val credentialStore = AndroidCredentialStore(activity.applicationContext)
@@ -222,6 +223,8 @@ class FreetonBridgePlugin(
             true
         }.getOrDefault(false)
     }
+
+    override fun installApk(apkPath: String): String? = onInstallApk(apkPath)
 
     override fun getSystemAccentColor(): Int {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

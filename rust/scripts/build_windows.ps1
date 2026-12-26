@@ -404,9 +404,10 @@ function Build-InstallerAndManifest {
 
     $manifestPath = Join-Path $repoRoot 'version-rust.json'
     $changelog = @(
-        '🎨 Giao diện Material 3 mới viết bằng Flutter Desktop — chuyển động mượt, bo tròn đồng bộ và địa cầu 3D tương tác',
-        '⚡ Giữ nguyên lõi Rust (freeton-bridge + FreetonVPNService + WireGuardNT) — bật/tắt VPN, WARP+ và Chế độ Game đầy đủ',
-        '🔄 Tích hợp cài đè trực tiếp qua FreetonVPN-Setup-x64.exe và tự động mở lại app sau khi nâng cấp'
+        '• Chuẩn hóa Chế độ Game trên Windows dùng duy nhất danh mục games-catalog.json đồng nhất với Android (gỡ fallback tĩnh cũ).',
+        '• Bổ sung tùy chọn Khởi động thu nhỏ (Start minimized) ngay dưới Khởi động cùng Windows: ẩn thẳng xuống khay hệ thống khi tự khởi động, tạm dừng vẽ giao diện nền và khôi phục 1 chạm.',
+        '• Tối ưu màn hình Cài đặt Hệ thống: bo góc đồng tâm khi di chuột, hộp chọn Bảng màu (Material 3) tròn nổi bật, thu gọn mặc định các mục nâng cao (WireGuard & Dịch vụ nền) và căn thẳng hàng gọn gàng các nút thao tác.',
+        '• Đồng bộ nâng cấp phiên bản v3.4.1 trên cả Windows và Android.'
     )
     $mandatory = $false
     $minSupported = '3.0.0'

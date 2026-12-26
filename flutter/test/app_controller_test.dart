@@ -289,4 +289,71 @@ void main() {
 
     await ctrl.disposeController();
   });
+
+  test('InitStateEvent flags stale Windows bridge missing game_catalog_meta and platforms, clears on fresh bridge', () async {
+    final transport = FakeBridgeTransport();
+    final ctrl = AppController(transport, enablePolling: false);
+    await ctrl.initialize();
+
+    transport.emit(
+      const InitStateEvent(
+        platform: 'windows',
+        isLoggedIn: true,
+        account: 'u@proton.me',
+        uiTheme: FreetonThemeMode.teal,
+        animationsEnabled: false,
+        windowsAccentRgb: null,
+        userLocation: UserLocation(country: 'VN', lat: 21.0, lon: 105.8),
+        servers: [],
+        warp: null,
+        serviceHealth: ServiceHealth(healthy: true),
+        tunnelState: TunnelState(status: TunnelStatus.disconnected),
+        gameCatalogMeta: null,
+        gameCatalog: [
+          GameProfileModel(
+            id: 'valorant',
+            displayName: 'VALORANT',
+            servers: [],
+            platforms: [],
+          ),
+        ],
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(ctrl.gameCatalogNotice, isNotNull);
+    expect(ctrl.gameCatalogNotice, contains('freeton-bridge.exe'));
+
+    transport.emit(
+      const InitStateEvent(
+        platform: 'windows',
+        isLoggedIn: true,
+        account: 'u@proton.me',
+        uiTheme: FreetonThemeMode.teal,
+        animationsEnabled: false,
+        windowsAccentRgb: null,
+        userLocation: UserLocation(country: 'VN', lat: 21.0, lon: 105.8),
+        servers: [],
+        warp: null,
+        serviceHealth: ServiceHealth(healthy: true),
+        tunnelState: TunnelState(status: TunnelStatus.disconnected),
+        gameCatalogMeta: GameCatalogMetaModel(
+          source: 'bundled',
+          revision: 1,
+          updatedAt: '2026-12-25',
+        ),
+        gameCatalog: [
+          GameProfileModel(
+            id: 'valorant',
+            displayName: 'VALORANT',
+            servers: [],
+            platforms: ['pc'],
+          ),
+        ],
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(ctrl.gameCatalogNotice, isNull);
+
+    await ctrl.disposeController();
+  });
 }

@@ -174,12 +174,12 @@ void main() {
     await tester.pumpWidget(_wrap(SettingsSheet(controller: ctrl), ctrl));
     await tester.pump();
 
-    await tester.tap(find.widgetWithText(ChoiceChip, 'OLED'));
+    await tester.tap(find.byKey(const Key('settings_theme_swatch_oled')));
     await tester.pump();
     expect(ctrl.themeMode, FreetonThemeMode.oled);
     expect(t.sent.any((c) => c['type'] == 'update_ui_prefs' && c['ui_theme'] == 'oled'), isTrue);
 
-    await tester.tap(find.text('Hiệu ứng chuyển động (Animations)'));
+    await tester.tap(find.byKey(const Key('settings_animations_switch')));
     await tester.pump();
     expect(ctrl.animationsEnabled, isTrue);
     expect(
@@ -187,12 +187,24 @@ void main() {
       isTrue,
     );
 
-    final lanTile = find.text('Cho phép truy cập mạng LAN nội bộ');
+    final wgHeader = find.byKey(const Key('settings_section_wireguard_header'));
+    await tester.scrollUntilVisible(
+      wgHeader,
+      200.0,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(wgHeader);
+    await tester.pumpAndSettle();
+    await tester.tap(wgHeader);
+    await tester.pumpAndSettle();
+
+    final lanTile = find.byKey(const Key('settings_lan_access_switch'));
     await tester.scrollUntilVisible(
       lanTile,
       200.0,
       scrollable: find.byType(Scrollable).first,
     );
+    await tester.ensureVisible(lanTile);
     await tester.pump();
     await tester.tap(lanTile);
     await tester.pump();
@@ -683,6 +695,388 @@ void main() {
     expect(reloadTurns(), closeTo(0.0, 1e-6));
 
     await tester.runAsync(ctrl.disposeController);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Windows Settings shows Start minimized directly below Startup across all themes and saves flag',
+      (tester) async {
+    final t = _ScreenTestTransport();
+    final ctrl = await _seededController(t, animations: false);
+
+    for (final mode in FreetonThemeMode.values) {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildFreetonTheme(mode, animationsEnabled: false),
+          home: Scaffold(body: SettingsScreen(controller: ctrl)),
+        ),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+    }
+
+    final startupFinder = find.text('Khởi động cùng Windows');
+    final startMinFinder = find.byKey(const Key('settings_start_minimized_switch'));
+    expect(find.byKey(const Key('settings_startup_switch')), findsOneWidget);
+    expect(startupFinder, findsOneWidget);
+    expect(startMinFinder, findsOneWidget);
+    expect(
+      tester.getTopLeft(startMinFinder).dy,
+      greaterThan(tester.getTopLeft(startupFinder).dy),
+    );
+    expect(tester.widget<SwitchListTile>(startMinFinder).value, isFalse);
+
+    await tester.tap(startMinFinder);
+    await tester.pump();
+    expect(tester.widget<SwitchListTile>(startMinFinder).value, isTrue);
+
+    await tester.tap(find.text('Lưu & Áp dụng'));
+    await tester.pump();
+    expect(
+      t.sent.any((c) => c['type'] == 'save_settings' && c['start_minimized'] == true),
+      isTrue,
+    );
+
+    await tester.runAsync(ctrl.disposeController);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('DesktopShell pauses TickerMode when initialWindowHidden and resumes on tray openWindow',
+      (tester) async {
+    final t = _ScreenTestTransport();
+    final ctrl = await _seededController(t, animations: true);
+
+    await tester.pumpWidget(
+      _wrap(
+        AppShell(
+          controller: ctrl,
+          initialWindowHidden: true,
+        ),
+        ctrl,
+      ),
+    );
+    await tester.pump();
+
+    TickerMode ticker = tester.widget(find.byKey(const Key('desktop_shell_ticker_mode')));
+    expect(ticker.enabled, isFalse);
+
+    t.emit(const TrayActionEvent(action: TrayActionKind.openWindow));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    ticker = tester.widget(find.byKey(const Key('desktop_shell_ticker_mode')));
+    expect(ticker.enabled, isTrue);
+
+    await tester.runAsync(ctrl.disposeController);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('SettingsScreen uses rounded SwitchListTile overlays and clipped Cards across all themes and animation modes',
+      (tester) async {
+    final t = _ScreenTestTransport();
+    final ctrl = await _seededController(t, animations: false);
+
+    for (final animations in [false, true]) {
+      ctrl.animationsEnabled = animations;
+      for (final mode in FreetonThemeMode.values) {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildFreetonTheme(mode, animationsEnabled: animations),
+            home: Scaffold(body: SettingsScreen(controller: ctrl)),
+          ),
+        );
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+
+        for (final card in tester.widgetList<Card>(find.byType(Card))) {
+          expect(card.clipBehavior, Clip.antiAlias);
+          final shape = card.shape as RoundedRectangleBorder?;
+          expect(shape, isNotNull);
+          expect(shape!.borderRadius, BorderRadius.circular(18));
+        }
+
+        for (final tile in tester.widgetList<SwitchListTile>(find.byType(SwitchListTile))) {
+          final shape = tile.shape as RoundedRectangleBorder?;
+          expect(shape, isNotNull);
+          expect(shape!.borderRadius, BorderRadius.circular(12));
+        }
+      }
+    }
+
+    // Expand WireGuard and confirm LAN switch also has rounded overlay shape.
+    ctrl.animationsEnabled = false;
+    await tester.pumpWidget(_wrap(SettingsScreen(controller: ctrl), ctrl));
+    await tester.pump();
+    final wgHeader = find.byKey(const Key('settings_section_wireguard_header'));
+    await tester.scrollUntilVisible(wgHeader, 200.0, scrollable: find.byType(Scrollable).first);
+    await tester.ensureVisible(wgHeader);
+    await tester.pump();
+    await tester.tap(wgHeader);
+    await tester.pump();
+    final lanSwitchFinder = find.byKey(const Key('settings_lan_access_switch'));
+    await tester.scrollUntilVisible(lanSwitchFinder, 200.0, scrollable: find.byType(Scrollable).first);
+    await tester.ensureVisible(lanSwitchFinder);
+    await tester.pump();
+    final lanTile = tester.widget<SwitchListTile>(lanSwitchFinder);
+    expect((lanTile.shape as RoundedRectangleBorder).borderRadius, BorderRadius.circular(12));
+
+    await tester.runAsync(ctrl.disposeController);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('SettingsScreen theme palette box shows brighter highlight and 4 circular swatches without inline labels at 360px',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(360, 720));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final t = _ScreenTestTransport();
+    final ctrl = await _seededController(t, animations: false);
+
+    await tester.pumpWidget(_wrap(SettingsScreen(controller: ctrl), ctrl));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+
+    final boxFinder = find.byKey(const Key('settings_theme_highlight_box'));
+    expect(boxFinder, findsOneWidget);
+    final box = tester.widget<Container>(boxFinder);
+    final decoration = box.decoration as BoxDecoration;
+    final scheme = buildFreetonTheme(FreetonThemeMode.teal, animationsEnabled: false).colorScheme;
+    expect(decoration.color, scheme.surfaceContainerHigh);
+    expect(decoration.borderRadius, BorderRadius.circular(14));
+
+    expect(find.byType(ChoiceChip), findsNothing);
+    expect(find.text('Xanh ngọc'), findsNothing);
+    expect(find.text('Tím'), findsNothing);
+    expect(find.text('OLED'), findsNothing);
+    expect(find.text('Windows'), findsNothing);
+
+    const swatchEntries = <(Key, String, FreetonThemeMode)>[
+      (Key('settings_theme_swatch_teal'), 'Xanh ngọc', FreetonThemeMode.teal),
+      (Key('settings_theme_swatch_purple'), 'Tím', FreetonThemeMode.purple),
+      (Key('settings_theme_swatch_oled'), 'OLED', FreetonThemeMode.oled),
+      (Key('settings_theme_swatch_system'), 'Windows', FreetonThemeMode.system),
+    ];
+
+    final firstDy = tester.getCenter(find.byKey(swatchEntries.first.$1)).dy;
+    for (final (key, label, mode) in swatchEntries) {
+      final finder = find.byKey(key);
+      expect(finder, findsOneWidget);
+      expect(tester.getCenter(finder).dy, closeTo(firstDy, 1.0));
+      expect(find.byTooltip(label), findsOneWidget);
+
+      await tester.tap(finder);
+      await tester.pump();
+      expect(ctrl.themeMode, mode);
+    }
+
+    // Verify OLED swatch keeps a visible outline border when unselected.
+    await tester.tap(find.byKey(const Key('settings_theme_swatch_teal')));
+    await tester.pump();
+    final oledContainers = tester.widgetList<Container>(
+      find.descendant(
+        of: find.byKey(const Key('settings_theme_swatch_oled')),
+        matching: find.byType(Container),
+      ),
+    );
+    final hasVisibleOledBorder = oledContainers.any((c) {
+      final dec = c.decoration;
+      if (dec is BoxDecoration && dec.shape == BoxShape.circle && dec.color == Colors.black) {
+        final b = dec.border as Border?;
+        return b != null && b.top.width >= 1.0 && b.top.color.a > 0.5;
+      }
+      return false;
+    });
+    expect(hasVisibleOledBorder, isTrue);
+
+    // Verify dark Windows accent swatch also receives a visible outline border.
+    t.emit(
+      const InitStateEvent(
+        isLoggedIn: true,
+        account: 'u@proton.me',
+        uiTheme: FreetonThemeMode.teal,
+        animationsEnabled: false,
+        windowsAccentRgb: [0x1A, 0x1C, 0x20],
+        userLocation: UserLocation(country: 'VN', lat: 21.0, lon: 105.8),
+        servers: [],
+        warp: null,
+        serviceHealth: ServiceHealth(healthy: true),
+        tunnelState: TunnelState(status: TunnelStatus.disconnected),
+      ),
+    );
+    await tester.pump();
+    final systemContainers = tester.widgetList<Container>(
+      find.descendant(
+        of: find.byKey(const Key('settings_theme_swatch_system')),
+        matching: find.byType(Container),
+      ),
+    );
+    final hasVisibleDarkSystemBorder = systemContainers.any((c) {
+      final dec = c.decoration;
+      if (dec is BoxDecoration &&
+          dec.shape == BoxShape.circle &&
+          dec.color == const Color(0xFF1A1C20)) {
+        final b = dec.border as Border?;
+        return b != null && b.top.width >= 1.0 && b.top.color.a > 0.5;
+      }
+      return false;
+    });
+    expect(hasVisibleDarkSystemBorder, isTrue);
+
+    await tester.runAsync(ctrl.disposeController);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('SettingsScreen streamlines basic card, collapses advanced sections, auto-expands unhealthy service, preserves drafts, and aligns buttons at 360px',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(360, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final t = _ScreenTestTransport();
+    final ctrl = await _seededController(t, animations: false);
+    t.emit(
+      const InitStateEvent(
+        isLoggedIn: true,
+        account: 'u@proton.me',
+        uiTheme: FreetonThemeMode.teal,
+        animationsEnabled: false,
+        windowsAccentRgb: null,
+        userLocation: UserLocation(country: 'VN', lat: 21.0, lon: 105.8),
+        servers: [
+          ServerNode(name: 'SG-FREE#1', country: 'SG', city: 'Singapore', load: 30, pingMs: 25),
+        ],
+        warp: null,
+        serviceHealth: ServiceHealth(healthy: true),
+        tunnelState: TunnelState(status: TunnelStatus.disconnected),
+        clientConfig: ClientConfigModel(debugMode: true),
+      ),
+    );
+
+    await tester.pumpWidget(_wrap(SettingsScreen(controller: ctrl), ctrl));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+
+    // Concise labels and zero duplicate VPN service repair button in basic card.
+    expect(find.text('Khởi động cùng Windows'), findsOneWidget);
+    expect(find.text('Khởi động thu nhỏ'), findsOneWidget);
+    expect(find.text('Hiệu ứng chuyển động'), findsOneWidget);
+    expect(find.text('Tự động kiểm tra cập nhật'), findsOneWidget);
+    expect(find.text('Sửa dịch vụ VPN'), findsNothing);
+    expect(find.byKey(const Key('settings_check_update_button')), findsOneWidget);
+
+    // Both advanced sections start collapsed when Windows service is healthy.
+    expect(find.byKey(const Key('settings_section_service_body')), findsNothing);
+    expect(find.byKey(const Key('settings_section_wireguard_body')), findsNothing);
+
+    final serviceHeader = find.byKey(const Key('settings_section_service_header'));
+    final wgHeader = find.byKey(const Key('settings_section_wireguard_header'));
+    await tester.scrollUntilVisible(wgHeader, 200.0, scrollable: find.byType(Scrollable).first);
+    await tester.ensureVisible(serviceHeader);
+    await tester.pump();
+
+    InkWell serviceInkWell() => tester.widget<InkWell>(serviceHeader);
+    InkWell wgInkWell() => tester.widget<InkWell>(wgHeader);
+    expect(serviceInkWell().borderRadius, BorderRadius.circular(18));
+    expect(wgInkWell().borderRadius, BorderRadius.circular(18));
+
+    // Live transition healthy -> unhealthy auto-expands service section.
+    t.emit(const ServiceHealthEvent(healthy: false, error: 'Stopped'));
+    await tester.pump();
+    expect(find.byKey(const Key('settings_section_service_body')), findsOneWidget);
+    expect(serviceInkWell().borderRadius, const BorderRadius.vertical(top: Radius.circular(18)));
+    expect(find.textContaining('Chưa sẵn sàng'), findsWidgets);
+
+    // Expand WireGuard, check expanded InkWell borderRadius, edit fields, collapse, then save.
+    await tester.scrollUntilVisible(wgHeader, 200.0, scrollable: find.byType(Scrollable).first);
+    await tester.ensureVisible(wgHeader);
+    await tester.pump();
+    await tester.tap(wgHeader);
+    await tester.pump();
+    expect(find.byKey(const Key('settings_section_wireguard_body')), findsOneWidget);
+    expect(wgInkWell().borderRadius, const BorderRadius.vertical(top: Radius.circular(18)));
+
+    // Verify paired buttons align equally on one row at 360px with 40px height.
+    Future<void> expectPairedEqual(String leftLabel, String rightLabel) async {
+      final leftText = find.text(leftLabel);
+      await tester.scrollUntilVisible(leftText, 200.0, scrollable: find.byType(Scrollable).first);
+      await tester.ensureVisible(leftText);
+      await tester.pump();
+      final leftBtn = find.ancestor(
+        of: leftText,
+        matching: find.byWidgetPredicate((w) => w is OutlinedButton || w is FilledButton),
+      ).first;
+      final rightBtn = find.ancestor(
+        of: find.text(rightLabel),
+        matching: find.byWidgetPredicate((w) => w is OutlinedButton || w is FilledButton),
+      ).first;
+      final lRect = tester.getRect(leftBtn);
+      final rRect = tester.getRect(rightBtn);
+      expect(lRect.width, closeTo(rRect.width, 1.0));
+      expect(lRect.height, closeTo(40.0, 1.0));
+      expect(rRect.height, closeTo(40.0, 1.0));
+      expect(lRect.center.dy, closeTo(rRect.center.dy, 1.0));
+    }
+
+    await tester.scrollUntilVisible(find.text('Mặc định'), -200.0, scrollable: find.byType(Scrollable).first);
+    await tester.pump();
+    await expectPairedEqual('Mặc định', 'Kiểm tra URL');
+    await expectPairedEqual('Log Realtime', 'Thư mục Log');
+    await expectPairedEqual('Sửa dịch vụ', 'Kiểm tra');
+    await expectPairedEqual('Cấp Key mới', 'Nhập .conf');
+
+    // Edit WireGuard fields via TextField order inside WireGuard body.
+    final wgFields = find.descendant(
+      of: find.byKey(const Key('settings_section_wireguard_body')),
+      matching: find.byType(TextField),
+    );
+    expect(wgFields, findsNWidgets(4));
+    await tester.ensureVisible(wgFields.at(0));
+    await tester.enterText(wgFields.at(0), 'AbCdEfGhIjKlMnOpQrStUvWxYz0123456789+/1234=');
+    await tester.ensureVisible(wgFields.at(1));
+    await tester.enterText(wgFields.at(1), '1.1.1.1');
+    await tester.ensureVisible(wgFields.at(2));
+    await tester.enterText(wgFields.at(2), '443');
+    await tester.ensureVisible(wgFields.at(3));
+    await tester.enterText(wgFields.at(3), '100.64.0.0/10');
+    final lanSwitch = find.byKey(const Key('settings_lan_access_switch'));
+    await tester.scrollUntilVisible(lanSwitch, 200.0, scrollable: find.byType(Scrollable).first);
+    await tester.ensureVisible(lanSwitch);
+    await tester.pump();
+    await tester.tap(lanSwitch);
+    await tester.pump();
+
+    // Collapse WireGuard again before saving to verify draft preservation.
+    await tester.scrollUntilVisible(wgHeader, -200.0, scrollable: find.byType(Scrollable).first);
+    await tester.ensureVisible(wgHeader);
+    await tester.pump();
+    await tester.tap(wgHeader);
+    await tester.pump();
+    expect(find.byKey(const Key('settings_section_wireguard_body')), findsNothing);
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Lưu & Áp dụng'));
+    await tester.pump();
+    expect(
+      t.sent.any(
+        (c) =>
+            c['type'] == 'save_settings' &&
+            c['private_key'] == 'AbCdEfGhIjKlMnOpQrStUvWxYz0123456789+/1234=' &&
+            c['dns'] == '1.1.1.1' &&
+            c['port'] == '443' &&
+            c['allow_lan_access'] == true &&
+            c['excluded_ips'] == '100.64.0.0/10',
+      ),
+      isTrue,
+    );
+
+    // Unhealthy initial state auto-expands service card from first frame.
+    final t2 = _ScreenTestTransport();
+    final ctrl2 = await _seededController(t2, animations: false);
+    t2.emit(const ServiceHealthEvent(healthy: false, error: 'Missing'));
+    await tester.pumpWidget(_wrap(SettingsScreen(controller: ctrl2), ctrl2));
+    await tester.pump();
+    expect(find.byKey(const Key('settings_section_service_body')), findsOneWidget);
+    expect(find.byKey(const Key('settings_section_wireguard_body')), findsNothing);
+
+    await tester.runAsync(ctrl.disposeController);
+    await tester.runAsync(ctrl2.disposeController);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

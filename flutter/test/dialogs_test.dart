@@ -75,6 +75,7 @@ void main() {
 
     await tester.tap(find.text('Open'));
     await tester.pump();
+    expect(find.text('by pishun • v3.4.1'), findsOneWidget);
     expect(find.textContaining('TUYÊN BỐ PHÁP LÝ'), findsOneWidget);
 
     for (var i = 0; i < 10; i++) {
@@ -201,6 +202,77 @@ void main() {
     await tester.tap(find.text('Tải bản mới'));
     await tester.pump();
     expect(t.sent.any((c) => c['type'] == 'open_url'), isTrue);
+
+    await tester.runAsync(ctrl.disposeController);
+  });
+
+  testWidgets('Android in-app update dialog dispatches download_update and normalizes progress',
+      (tester) async {
+    final t = _DialogTestTransport();
+    final ctrl = AppController(t, enablePolling: false);
+    await ctrl.initialize();
+    const sha = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+    t.emit(
+      InitStateEvent.fromJson({
+        'type': 'init_state',
+        'platform': 'android',
+        'capabilities': {
+          'tray': false,
+          'window_controls': false,
+          'windows_startup': false,
+          'service_repair': false,
+          'auto_install_update': true,
+          'dynamic_system_accent': true,
+        },
+        'is_logged_in': true,
+        'account': 'user@proton.me',
+        'ui_theme': 'teal',
+        'animations_enabled': false,
+      }),
+    );
+    await tester.pump();
+    t.emit(
+      const UpdateCheckResultEvent(
+        manual: true,
+        available: true,
+        message: 'Có bản Android mới',
+        info: UpdateInfoModel(
+          version: '3.5.0',
+          releaseDate: '2026-12-26',
+          title: 'Android Release',
+          changelog: ['In-app APK update'],
+          downloadUrl: 'https://github.com/datpusheen/FreetonVPN/releases/download/v3.5.0/FreetonVPN-android-release.apk',
+          fileSizeBytes: 60 * 1024 * 1024,
+          sha256: sha,
+          mandatory: false,
+          minSupportedVersion: '3.4.0',
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(_host(ctrl, (ctx) => showUpdateDialog(ctx, ctrl)));
+    await tester.pump();
+    await tester.tap(find.text('Open'));
+    await tester.pump();
+
+    expect(find.text('Cập nhật ngay'), findsOneWidget);
+    await tester.tap(find.text('Cập nhật ngay'));
+    await tester.pump();
+    expect(t.sent.any((c) => c['type'] == 'download_update'), isTrue);
+
+    t.emit(
+      const UpdateDownloadProgressEvent(
+        downloadedBytes: 30 * 1024 * 1024,
+        totalBytes: 60 * 1024 * 1024,
+        progress: 50.0,
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    final LinearProgressIndicator indicator = tester.widget(find.byType(LinearProgressIndicator));
+    expect(indicator.value, closeTo(0.5, 0.01));
+    expect(find.textContaining('50%'), findsOneWidget);
 
     await tester.runAsync(ctrl.disposeController);
   });

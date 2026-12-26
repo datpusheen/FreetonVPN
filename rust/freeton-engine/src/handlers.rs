@@ -10,12 +10,11 @@ use freeton_core::api::{
 };
 use freeton_core::game_catalog::{
     cache_path_beside, fetch_and_cache_remote_catalog, is_catalog_stale, load_initial_catalog,
-    GameServerTargetEntry, LoadedGameCatalog, RemoteCatalogOutcome,
+    GamePlatformTag, GameServerTargetEntry, LoadedGameCatalog, RemoteCatalogOutcome,
 };
 use freeton_core::game_mode::{
-    compute_recommendation, find_game_server, run_game_benchmark, run_game_benchmark_entry,
-    sort_node_results, DirectProbeResult, GameBenchmarkProgress, NodeGameProbeResult,
-    GAME_MAX_CANDIDATES,
+    compute_recommendation, run_game_benchmark_entry, sort_node_results, DirectProbeResult,
+    GameBenchmarkProgress, NodeGameProbeResult, GAME_MAX_CANDIDATES,
 };
 use freeton_core::ping::{ping_servers, DEFAULT_PING_TIMEOUT_MS, DEFAULT_PING_WORKERS};
 use freeton_core::storage::{
@@ -506,6 +505,7 @@ pub async fn handle_command_with_ticket(
             excluded_ips,
             ui_theme,
             startup_enabled,
+            start_minimized,
         } => {
             handle_save_settings(
                 state,
@@ -522,6 +522,7 @@ pub async fn handle_command_with_ticket(
                     excluded_ips,
                     ui_theme,
                     startup_enabled,
+                    start_minimized,
                 },
                 emit,
             )
@@ -1866,6 +1867,7 @@ struct SaveSettingsParams {
     excluded_ips: String,
     ui_theme: freeton_core::storage::UiThemeMode,
     startup_enabled: Option<bool>,
+    start_minimized: bool,
 }
 
 async fn handle_save_settings(
@@ -1965,7 +1967,9 @@ async fn handle_save_settings(
     cfg.custom_update_url = custom_update_url;
     cfg.allow_lan_access = params.allow_lan_access;
     cfg.excluded_ips = excluded;
+    let prev_start_minimized = cfg.start_minimized;
     cfg.ui_theme = params.ui_theme;
+    cfg.start_minimized = params.start_minimized;
 
     if let Err(err) = state.store.save_client_config(&cfg) {
         emit(BridgeEvent::Error {
@@ -1977,12 +1981,19 @@ async fn handle_save_settings(
 
     let mut warning = None;
     let mut final_startup = state.host.startup_enabled();
-    if let Some(want_startup) = params.startup_enabled {
-        if state.host.capabilities().windows_startup {
-            if let Err(err) = state.host.set_startup_enabled(want_startup) {
+    let start_minimized_changed = prev_start_minimized != cfg.start_minimized;
+    if state.host.capabilities().windows_startup {
+        if let Some(want_startup) = params.startup_enabled {
+            if let Err(err) = state.host.set_startup_enabled(want_startup, cfg.start_minimized) {
                 warning = Some(format!("Đã lưu cấu hình, nhưng không chỉnh được Startup: {err}"));
             } else {
                 final_startup = want_startup;
+            }
+        } else if start_minimized_changed && final_startup {
+            if let Err(err) = state.host.set_startup_enabled(true, cfg.start_minimized) {
+                warning = Some(format!(
+                    "Đã lưu cấu hình, nhưng không cập nhật được cờ --minimized cho Startup: {err}"
+                ));
             }
         }
     }
@@ -2262,7 +2273,7 @@ async fn handle_check_update(
 
     let fetch_res = match effective_url {
         Some(url) => fetch_custom_update_info(&url).await,
-        None if !state.host.capabilities().auto_install_update => {
+        None if state.host.game_platform_tag() == GamePlatformTag::Mobile => {
             let manifest_url = state.host.update_manifest_url();
             match reqwest::Client::builder()
                 .timeout(Duration::from_secs(6))
@@ -2338,7 +2349,7 @@ async fn handle_download_update(
     }
 
     let (prog_tx, mut prog_rx) = mpsc::unbounded_channel::<(u64, u64, f32)>();
-    let dest_dir = std::env::temp_dir().join("FreetonVPN-Updates");
+    let dest_dir = state.host.update_download_dir();
     let info_clone = info.clone();
     let dl_fut = async move {
         download_and_verify_update(&info_clone, &dest_dir, move |dl, tot, frac| {
@@ -2348,6 +2359,7 @@ async fn handle_download_update(
     };
     tokio::pin!(dl_fut);
 
+    let mut last_progress_emit: Option<Instant> = None;
     let outcome = loop {
         tokio::select! {
             biased;
@@ -2362,14 +2374,26 @@ async fn handle_download_update(
                 return;
             }
             Some((dl, tot, frac)) = prog_rx.recv() => {
-                emit(BridgeEvent::UpdateDownloadProgress {
-                    downloaded_bytes: dl,
-                    total_bytes: tot,
-                    progress: frac,
-                });
+                let now = Instant::now();
+                let is_done = tot > 0 && dl >= tot;
+                let should_emit = is_done
+                    || last_progress_emit
+                        .is_none_or(|prev| now.duration_since(prev) >= Duration::from_millis(80));
+                if should_emit {
+                    last_progress_emit = Some(now);
+                    emit(BridgeEvent::UpdateDownloadProgress {
+                        downloaded_bytes: dl,
+                        total_bytes: tot,
+                        progress: frac,
+                    });
+                }
             }
             res = &mut dl_fut => {
-                while let Ok((dl, tot, frac)) = prog_rx.try_recv() {
+                let mut last_prog = None;
+                while let Ok(p) = prog_rx.try_recv() {
+                    last_prog = Some(p);
+                }
+                if let Some((dl, tot, frac)) = last_prog {
                     emit(BridgeEvent::UpdateDownloadProgress {
                         downloaded_bytes: dl,
                         total_bytes: tot,
@@ -2443,13 +2467,7 @@ async fn handle_start_game_benchmark(
     user_location: Option<[f64; 2]>,
     emit: &mut (dyn FnMut(BridgeEvent) + Send),
 ) {
-    let dynamic_target = state.find_dynamic_game_server(game_id, server_id);
-    let static_target = if dynamic_target.is_none() {
-        find_game_server(game_id, server_id)
-    } else {
-        None
-    };
-    if dynamic_target.is_none() && static_target.is_none() {
+    let Some(dynamic_target) = state.find_dynamic_game_server(game_id, server_id) else {
         emit(BridgeEvent::GameBenchmarkUpdate {
             generation,
             stage: "error".to_owned(),
@@ -2462,7 +2480,7 @@ async fn handle_start_game_benchmark(
             error: Some("Không tìm thấy máy chủ game đã chọn trong danh mục hiện tại.".to_owned()),
         });
         return;
-    }
+    };
     if candidates.is_empty() {
         emit(BridgeEvent::GameBenchmarkUpdate {
             generation,
@@ -2540,11 +2558,7 @@ async fn handle_start_game_benchmark(
     let mut node_results: Vec<NodeGameProbeResult> = Vec::new();
     let cancel_for_bench = cancel_rx.clone();
 
-    let target_display_name = dynamic_target
-        .as_ref()
-        .map(|t| t.display_name.clone())
-        .or_else(|| static_target.map(|t| t.display_name.to_owned()))
-        .unwrap_or_default();
+    let target_display_name = dynamic_target.display_name.clone();
 
     let mut on_prog = |prog| {
         if *cancel_rx.borrow() {
@@ -2623,31 +2637,16 @@ async fn handle_start_game_benchmark(
         }
     };
 
-    let bench_res = if let Some(ref entry) = dynamic_target {
-        run_game_benchmark_entry(
-            entry,
-            &candidates,
-            loc,
-            &cfg,
-            warp_profile.as_ref(),
-            cancel_for_bench,
-            &mut on_prog,
-        )
-        .await
-    } else if let Some(target) = static_target {
-        run_game_benchmark(
-            target,
-            &candidates,
-            loc,
-            &cfg,
-            warp_profile.as_ref(),
-            cancel_for_bench,
-            &mut on_prog,
-        )
-        .await
-    } else {
-        Err("Không tìm thấy máy chủ game đã chọn.".to_owned())
-    };
+    let bench_res = run_game_benchmark_entry(
+        &dynamic_target,
+        &candidates,
+        loc,
+        &cfg,
+        warp_profile.as_ref(),
+        cancel_for_bench,
+        &mut on_prog,
+    )
+    .await;
 
     {
         let mut guard = state.game_cancel.lock().expect("game_cancel mutex");
@@ -3390,6 +3389,7 @@ mod tests {
                 excluded_ips: "100.64.0.0/10".to_owned(),
                 ui_theme: freeton_core::storage::UiThemeMode::Oled,
                 startup_enabled: None,
+                start_minimized: false,
             },
             &mut |e| save_events.push(e),
         )
@@ -4197,6 +4197,240 @@ mod tests {
             e,
             BridgeEvent::GameBenchmarkUpdate { generation: 42, stage, error: Some(msg), .. }
                 if stage == "error" && msg.contains("Quét máy chủ")
+        )));
+    }
+
+    struct SpyWindowsHost {
+        startup: StdMutex<bool>,
+        calls: StdMutex<Vec<(bool, bool)>>,
+    }
+
+    impl SpyWindowsHost {
+        fn new(initial_startup: bool) -> Self {
+            Self {
+                startup: StdMutex::new(initial_startup),
+                calls: StdMutex::new(Vec::new()),
+            }
+        }
+    }
+
+    impl PlatformHost for SpyWindowsHost {
+        fn platform_id(&self) -> &'static str {
+            "windows"
+        }
+        fn game_platform_tag(&self) -> GamePlatformTag {
+            GamePlatformTag::Pc
+        }
+        fn capabilities(&self) -> crate::host::PlatformCapabilities {
+            crate::host::PlatformCapabilities::windows()
+        }
+        fn startup_enabled(&self) -> bool {
+            *self.startup.lock().unwrap()
+        }
+        fn set_startup_enabled(&self, enable: bool, start_minimized: bool) -> Result<(), String> {
+            self.calls.lock().unwrap().push((enable, start_minimized));
+            *self.startup.lock().unwrap() = enable;
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn windows_game_catalog_parity_fail_closed_and_no_static_fallback() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let valid_pc_body = r#"{
+          "schema_version": 1,
+          "revision": 12,
+          "updated_at": "2026-12-25",
+          "games": [
+            {
+              "id": "win-new-pc",
+              "display_name": "Windows New PC",
+              "platforms": ["pc"],
+              "servers": [{"id":"w-sg","display_name":"Singapore","region":"asia","probe_host":"dynamodb.ap-southeast-1.amazonaws.com","probe_port":80,"protocol":"http_keep_alive","latitude":1.35,"longitude":103.82}]
+            },
+            {
+              "id": "win-cross",
+              "display_name": "Cross Game",
+              "platforms": ["pc", "mobile"],
+              "servers": [{"id":"c-sg","display_name":"Singapore","region":"asia","probe_host":"dynamodb.ap-southeast-1.amazonaws.com","probe_port":80,"protocol":"http_keep_alive","latitude":1.35,"longitude":103.82}]
+            }
+          ]
+        }"#;
+        let zero_pc_body = r#"{
+          "schema_version": 1,
+          "revision": 13,
+          "updated_at": "2026-12-25",
+          "games": [
+            {
+              "id": "mobile-only",
+              "display_name": "Mobile Only",
+              "platforms": ["mobile"],
+              "servers": [{"id":"m-sg","display_name":"Singapore","region":"asia","probe_host":"dynamodb.ap-southeast-1.amazonaws.com","probe_port":80,"protocol":"http_keep_alive","latitude":1.35,"longitude":103.82}]
+            }
+          ]
+        }"#;
+        let server_task = tokio::spawn(async move {
+            for payload in [valid_pc_body, zero_pc_body, "{broken-json"] {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut req_buf = [0u8; 1024];
+                let _ = sock.read(&mut req_buf).await;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nETag: \"rev\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    payload.len(),
+                    payload
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let dir = std::env::temp_dir().join(format!("ft_win_cat_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache_path = dir.join("servers_cache.json");
+        let store = Arc::new(MemoryStore::default());
+        let pipe = Arc::new(MockPipe::with_responses(vec![Ok(ServiceResponse::Status(
+            TunnelHealthState::Disconnected,
+        ))]));
+        let state = BridgeState::for_test_with_host(
+            store,
+            pipe,
+            Arc::new(SpyWindowsHost::new(false)),
+            cache_path,
+            None,
+            None,
+        )
+        .with_game_catalog_url(Some(format!("http://{addr}/games-catalog.json")));
+
+        let mut init_evs = Vec::new();
+        handle_command(&state, BridgeCommand::Init, &mut |e| init_evs.push(e)).await;
+        assert!(init_evs.iter().any(|e| matches!(
+            e,
+            BridgeEvent::InitState { platform, game_catalog, .. }
+                if platform == "windows" && game_catalog.iter().any(|g| g.id == "valorant")
+        )));
+
+        // Refresh loads rev 12 with new pc + cross-platform games.
+        let mut ref1 = Vec::new();
+        handle_command(&state, BridgeCommand::RefreshGameCatalog { force: true }, &mut |e| {
+            ref1.push(e)
+        })
+        .await;
+        assert!(ref1.iter().any(|e| matches!(
+            e,
+            BridgeEvent::GameCatalogUpdated { game_catalog, meta, .. }
+                if meta.source == "remote"
+                    && meta.revision == 12
+                    && game_catalog.iter().any(|g| g.id == "win-new-pc")
+                    && game_catalog.iter().any(|g| g.id == "win-cross")
+        )));
+
+        // Static legacy game removed from active JSON catalog MUST fail benchmark (no static fallback).
+        let mut removed_bench = Vec::new();
+        handle_command(
+            &state,
+            BridgeCommand::StartGameBenchmark {
+                generation: 99,
+                game_id: "valorant".to_owned(),
+                server_id: "ap-singapore".to_owned(),
+                candidates: vec![],
+                user_location: None,
+            },
+            &mut |e| removed_bench.push(e),
+        )
+        .await;
+        assert!(removed_bench.iter().any(|e| matches!(
+            e,
+            BridgeEvent::GameBenchmarkUpdate { generation: 99, stage, error: Some(msg), .. }
+                if stage == "error" && msg.contains("danh mục hiện tại")
+        )));
+
+        // Zero-PC JSON and malformed JSON both retain rev 12 fail-closed.
+        for _ in 0..2 {
+            let mut evs = Vec::new();
+            handle_command(&state, BridgeCommand::RefreshGameCatalog { force: true }, &mut |e| {
+                evs.push(e)
+            })
+            .await;
+            assert!(evs.iter().any(|e| matches!(
+                e,
+                BridgeEvent::GameCatalogUpdated { game_catalog, meta, notice: Some(_) }
+                    if meta.revision == 12 && game_catalog.iter().any(|g| g.id == "win-new-pc")
+            )));
+        }
+
+        server_task.await.unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn save_settings_syncs_start_minimized_registry_matrix_and_skips_on_android() {
+        fn make_cmd(startup_enabled: Option<bool>, start_minimized: bool) -> BridgeCommand {
+            BridgeCommand::SaveSettings {
+                private_key: String::new(),
+                address: "10.2.0.2/32".to_owned(),
+                dns: "1.1.1.1".to_owned(),
+                port: "51820".to_owned(),
+                animations_enabled: true,
+                auto_check_update: true,
+                debug_mode: false,
+                custom_update_url: String::new(),
+                allow_lan_access: false,
+                excluded_ips: String::new(),
+                ui_theme: freeton_core::storage::UiThemeMode::Teal,
+                startup_enabled,
+                start_minimized,
+            }
+        }
+
+        let store = Arc::new(MemoryStore::default());
+        let spy = Arc::new(SpyWindowsHost::new(false));
+        let state = BridgeState::for_test_with_host(
+            store.clone(),
+            Arc::new(MockPipe::with_responses(vec![])),
+            spy.clone(),
+            std::env::temp_dir().join("ft_startup_matrix.json"),
+            None,
+            None,
+        );
+
+        // (false, false)
+        handle_command(&state, make_cmd(Some(false), false), &mut |_| {}).await;
+        // (false, true) -> persisted independently, startup stays disabled
+        handle_command(&state, make_cmd(Some(false), true), &mut |_| {}).await;
+        assert!(store.load_client_config().unwrap().start_minimized);
+        // (true, false)
+        handle_command(&state, make_cmd(Some(true), false), &mut |_| {}).await;
+        // (true, true)
+        handle_command(&state, make_cmd(Some(true), true), &mut |_| {}).await;
+        // Only toggling start_minimized while startup_enabled == true (startup_enabled: None) rewrites Run key
+        handle_command(&state, make_cmd(None, false), &mut |_| {}).await;
+
+        assert_eq!(
+            *spy.calls.lock().unwrap(),
+            vec![
+                (false, false),
+                (false, true),
+                (true, false),
+                (true, true),
+                (true, false),
+            ]
+        );
+
+        // Android host persists client_config without ever invoking OS startup APIs.
+        let android_store = Arc::new(MemoryStore::default());
+        let android_state = BridgeState::for_test_with_host(
+            android_store.clone(),
+            Arc::new(MockPipe::with_responses(vec![])),
+            Arc::new(AndroidMockHost),
+            std::env::temp_dir().join("ft_startup_android.json"),
+            None,
+            None,
+        );
+        let mut evs = Vec::new();
+        handle_command(&android_state, make_cmd(Some(true), true), &mut |e| evs.push(e)).await;
+        assert!(evs.iter().any(|e| matches!(
+            e,
+            BridgeEvent::SettingsSaved { warning: None, startup_enabled: false, .. }
         )));
     }
 }

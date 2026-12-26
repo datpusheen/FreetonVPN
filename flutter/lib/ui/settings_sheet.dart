@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:freeton_flutter/bridge/models.dart';
 import 'package:freeton_flutter/state/app_controller.dart';
@@ -6,6 +8,11 @@ import 'package:freeton_flutter/ui/dialogs.dart';
 import 'package:freeton_flutter/ui/motion.dart';
 
 typedef SettingsSheet = SettingsScreen;
+
+const double _kCardRadius = 18.0;
+const double _kSwitchRadius = 12.0;
+const double _kHighlightBoxRadius = 14.0;
+const double _kButtonHeight = 40.0;
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
@@ -26,6 +33,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late bool _startupDraft;
   bool _startupDirty = false;
   bool _closeAfterSave = false;
+  bool _wgExpanded = false;
+  late bool _serviceExpanded;
+  late bool _lastServiceHealthy;
   late final TextEditingController _customUrlCtrl;
   late final TextEditingController _privKeyCtrl;
   late final TextEditingController _dnsCtrl;
@@ -41,6 +51,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final ctrl = widget.controller;
     _draft = ctrl.clientConfig;
     _startupDraft = ctrl.startupEnabled;
+    _lastServiceHealthy = ctrl.serviceHealth.healthy;
+    _serviceExpanded = !_lastServiceHealthy;
     _customUrlCtrl = TextEditingController(text: _draft.customUpdateUrl);
     _privKeyCtrl = TextEditingController(text: _draft.privateKey);
     _dnsCtrl = TextEditingController(text: _draft.dns);
@@ -88,6 +100,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (!_startupDirty) {
       _startupDraft = ctrl.startupEnabled;
     }
+    final currentHealthy = ctrl.serviceHealth.healthy;
+    if (_lastServiceHealthy && !currentHealthy) {
+      _serviceExpanded = true;
+    }
+    _lastServiceHealthy = currentHealthy;
     if (_closeAfterSave && !ctrl.settingsSaving) {
       _closeAfterSave = false;
       if (!ctrl.settingsNoticeIsError && mounted) {
@@ -146,6 +163,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return ('● Trạng thái Key: Chưa có Key (tự cấp khi kết nối)', extra.warning);
   }
 
+  (String, Color) _keyHeaderSummary(BuildContext context) {
+    final extra = Theme.of(context).extension<FreetonExtraColors>()!;
+    if (_draft.expiration > 0) {
+      return ('● Key tự làm mới • Khóa, DNS, cổng, LAN', extra.success);
+    }
+    if (_privKeyCtrl.text.trim().isNotEmpty) {
+      return ('● Key tĩnh • Khóa, DNS, cổng, LAN', extra.success);
+    }
+    return ('● Tự cấp Key • Khóa, DNS, cổng, LAN', extra.warning);
+  }
+
   Future<void> _saveAll() async {
     final nextCfg = _draft.copyWith(
       privateKey: _privKeyCtrl.text.trim(),
@@ -163,6 +191,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _startupDirty = false;
   }
 
+  ButtonStyle get _actionFilledStyle => FilledButton.styleFrom(
+        minimumSize: const Size(0, _kButtonHeight),
+        maximumSize: const Size(double.infinity, _kButtonHeight),
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      );
+
+  ButtonStyle get _actionOutlinedStyle => OutlinedButton.styleFrom(
+        minimumSize: const Size(0, _kButtonHeight),
+        maximumSize: const Size(double.infinity, _kButtonHeight),
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      );
+
+  ButtonStyle get _footerFilledStyle => FilledButton.styleFrom(
+        minimumSize: const Size(0, _kButtonHeight),
+        maximumSize: const Size(double.infinity, _kButtonHeight),
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      );
+
+  ButtonStyle get _footerOutlinedStyle => OutlinedButton.styleFrom(
+        minimumSize: const Size(0, _kButtonHeight),
+        maximumSize: const Size(double.infinity, _kButtonHeight),
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      );
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -173,13 +229,44 @@ class _SettingsScreenState extends State<SettingsScreen> {
       builder: (context, _) {
         final ctrl = widget.controller;
         final (keyText, keyColor) = _keyStatus(context);
+        final (wgSummary, wgSummaryColor) = _keyHeaderSummary(context);
         final sysSwatch = ctrl.windowsAccent ?? const Color(0xFF60A5FA);
-        final swatches = <(FreetonThemeMode, Color)>[
-          (FreetonThemeMode.teal, const Color(0xFF80D5C6)),
-          (FreetonThemeMode.purple, const Color(0xFFCFBCFF)),
-          (FreetonThemeMode.oled, Colors.black),
-          (FreetonThemeMode.system, sysSwatch),
+        final swatches = <_ColorSwatchDescriptor>[
+          const _ColorSwatchDescriptor(
+            mode: FreetonThemeMode.teal,
+            swatchColor: Color(0xFF80D5C6),
+            tooltipLabel: 'Xanh ngọc',
+            needsDarkOutline: false,
+            widgetKey: Key('settings_theme_swatch_teal'),
+          ),
+          const _ColorSwatchDescriptor(
+            mode: FreetonThemeMode.purple,
+            swatchColor: Color(0xFFCFBCFF),
+            tooltipLabel: 'Tím',
+            needsDarkOutline: false,
+            widgetKey: Key('settings_theme_swatch_purple'),
+          ),
+          const _ColorSwatchDescriptor(
+            mode: FreetonThemeMode.oled,
+            swatchColor: Colors.black,
+            tooltipLabel: 'OLED',
+            needsDarkOutline: true,
+            widgetKey: Key('settings_theme_swatch_oled'),
+          ),
+          _ColorSwatchDescriptor(
+            mode: FreetonThemeMode.system,
+            swatchColor: sysSwatch,
+            tooltipLabel: ctrl.capabilities.windowControls ? 'Windows' : 'Hệ thống',
+            needsDarkOutline: ThemeData.estimateBrightnessForColor(sysSwatch) == Brightness.dark,
+            widgetKey: const Key('settings_theme_swatch_system'),
+          ),
         ];
+
+        final exportLabel = ctrl.exportingConf
+            ? 'Đang xuất...'
+            : ctrl.selectedServer != null
+                ? 'Xuất .conf (${ctrl.selectedServer!.name})'
+                : 'Xuất .conf';
 
         return Material(
           color: scheme.surface,
@@ -225,7 +312,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             padding: const EdgeInsets.symmetric(horizontal: 10),
                             minimumSize: const Size(0, 28),
                           ),
-                          child: const Text('DEV MODE'),
+                          child: _singleLineLabel('DEV MODE'),
                         ),
                       ),
                     IconButton(
@@ -244,7 +331,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       color: ctrl.settingsNoticeIsError
                           ? scheme.errorContainer
                           : extra.successContainer,
-                      borderRadius: BorderRadius.circular(14),
+                      borderRadius: BorderRadius.circular(_kHighlightBoxRadius),
                     ),
                     child: Text(
                       ctrl.settingsNotice!,
@@ -267,92 +354,88 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           icon: Icons.terminal_rounded,
                           title: 'CÀI ĐẶT DEV (DEV MODE)',
                           children: [
-                            Text(
-                              'UPDATE MANIFEST URL (ĐỂ TRỐNG = PRODUCTION)',
-                              style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                                    color: scheme.onSurfaceVariant,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                            ),
-                            const SizedBox(height: 4),
-                            TextField(
-                              controller: _customUrlCtrl,
-                              style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-                              decoration: const InputDecoration(
-                                hintText: 'https://.../version-rust.json',
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: OutlinedButton(
-                                    onPressed: () => setState(() => _customUrlCtrl.clear()),
-                                    child: const Text('Mặc định'),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: FilledButton.tonalIcon(
-                                    onPressed: ctrl.updateChecking
-                                        ? null
-                                        : () => ctrl.checkForUpdates(
-                                              manual: true,
-                                              customUrl: _customUrlCtrl.text,
-                                            ),
-                                    icon: const Icon(Icons.refresh_rounded, size: 16),
-                                    label: Text(
-                                      ctrl.updateChecking ? 'Đang kiểm tra...' : 'Kiểm tra URL',
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            if (ctrl.capabilities.windowControls) ...[
-                              const SizedBox(height: 8),
-                              Row(
+                            _railPadding(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
-                                  Expanded(
-                                    child: FilledButton.tonalIcon(
-                                      onPressed: ctrl.openRealtimeLogCli,
-                                      icon: const Icon(Icons.terminal_rounded, size: 16),
-                                      label: const Text('Log Realtime (CLI)'),
+                                  Text(
+                                    'UPDATE MANIFEST URL (ĐỂ TRỐNG = PRODUCTION)',
+                                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                                          color: scheme.onSurfaceVariant,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  TextField(
+                                    controller: _customUrlCtrl,
+                                    style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                                    decoration: const InputDecoration(
+                                      hintText: 'https://.../version-rust.json',
                                     ),
                                   ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: OutlinedButton.icon(
-                                      onPressed: ctrl.openLogFolder,
-                                      icon: const Icon(Icons.folder_open_rounded, size: 16),
-                                      label: const Text('Mở thư mục Log'),
+                                  const SizedBox(height: 8),
+                                  _pairedButtonRow(
+                                    left: OutlinedButton(
+                                      style: _actionOutlinedStyle,
+                                      onPressed: () => setState(() => _customUrlCtrl.clear()),
+                                      child: _singleLineLabel('Mặc định'),
+                                    ),
+                                    right: FilledButton.tonalIcon(
+                                      style: _actionFilledStyle,
+                                      onPressed: ctrl.updateChecking
+                                          ? null
+                                          : () => ctrl.checkForUpdates(
+                                                manual: true,
+                                                customUrl: _customUrlCtrl.text,
+                                              ),
+                                      icon: const Icon(Icons.refresh_rounded, size: 16),
+                                      label: _singleLineLabel(
+                                        ctrl.updateChecking ? 'Đang kiểm tra...' : 'Kiểm tra URL',
+                                      ),
                                     ),
                                   ),
+                                  if (ctrl.capabilities.windowControls) ...[
+                                    const SizedBox(height: 8),
+                                    _pairedButtonRow(
+                                      left: FilledButton.tonalIcon(
+                                        style: _actionFilledStyle,
+                                        onPressed: ctrl.openRealtimeLogCli,
+                                        icon: const Icon(Icons.terminal_rounded, size: 16),
+                                        label: _singleLineLabel('Log Realtime'),
+                                      ),
+                                      right: OutlinedButton.icon(
+                                        style: _actionOutlinedStyle,
+                                        onPressed: ctrl.openLogFolder,
+                                        icon: const Icon(Icons.folder_open_rounded, size: 16),
+                                        label: _singleLineLabel('Thư mục Log'),
+                                      ),
+                                    ),
+                                  ],
+                                  if (ctrl.selectedServer != null) ...[
+                                    const SizedBox(height: 8),
+                                    _fullWidthButton(
+                                      OutlinedButton.icon(
+                                        style: _actionOutlinedStyle,
+                                        onPressed: ctrl.exportingConf
+                                            ? null
+                                            : () => ctrl.exportWgConf(ctrl.selectedServer!),
+                                        icon: const Icon(Icons.download_rounded, size: 16),
+                                        label: _singleLineLabel(exportLabel),
+                                      ),
+                                    ),
+                                    if (ctrl.exportNotice != null) ...[
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        ctrl.exportNotice!,
+                                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                              color: scheme.onSurfaceVariant,
+                                            ),
+                                      ),
+                                    ],
+                                  ],
                                 ],
                               ),
-                            ],
-                            if (ctrl.selectedServer != null) ...[
-                              const SizedBox(height: 8),
-                              OutlinedButton.icon(
-                                onPressed: ctrl.exportingConf
-                                    ? null
-                                    : () => ctrl.exportWgConf(ctrl.selectedServer!),
-                                icon: const Icon(Icons.download_rounded, size: 16),
-                                label: Text(
-                                  ctrl.exportingConf
-                                      ? 'Đang xuất...'
-                                      : 'Xuất .conf (${ctrl.selectedServer!.name})',
-                                ),
-                              ),
-                              if (ctrl.exportNotice != null) ...[
-                                const SizedBox(height: 4),
-                                Text(
-                                  ctrl.exportNotice!,
-                                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                        color: scheme.onSurfaceVariant,
-                                      ),
-                                ),
-                              ],
-                            ],
+                            ),
                           ],
                         ),
                         const SizedBox(height: 8),
@@ -362,10 +445,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         icon: Icons.settings_rounded,
                         title: 'CÀI ĐẶT ỨNG DỤNG',
                         children: [
-                          if (ctrl.capabilities.windowsStartup)
-                            SwitchListTile(
-                              contentPadding: EdgeInsets.zero,
-                              title: const Text('Khởi động cùng Windows (Startup)'),
+                          if (ctrl.capabilities.windowsStartup) ...[
+                            _SettingsSwitchRow(
+                              switchKey: const Key('settings_startup_switch'),
+                              title: 'Khởi động cùng Windows',
                               value: _startupDraft,
                               onChanged: (v) {
                                 setState(() {
@@ -374,279 +457,290 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 });
                               },
                             ),
-                          SwitchListTile(
-                            contentPadding: EdgeInsets.zero,
-                            title: const Text('Hiệu ứng chuyển động (Animations)'),
+                            _SettingsSwitchRow(
+                              switchKey: const Key('settings_start_minimized_switch'),
+                              title: 'Khởi động thu nhỏ',
+                              subtitle: 'Ẩn xuống khay khi tự khởi động cùng Windows.',
+                              value: _draft.startMinimized,
+                              onChanged: (v) {
+                                setState(() => _draft = _draft.copyWith(startMinimized: v));
+                              },
+                            ),
+                          ],
+                          _SettingsSwitchRow(
+                            switchKey: const Key('settings_animations_switch'),
+                            title: 'Hiệu ứng chuyển động',
                             value: _draft.animationsEnabled,
                             onChanged: (v) {
                               setState(() => _draft = _draft.copyWith(animationsEnabled: v));
                               ctrl.setAnimationsEnabled(v);
                             },
                           ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Bảng màu (Material 3)',
-                            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                  color: scheme.onSurfaceVariant,
-                                ),
+                          const SizedBox(height: 6),
+                          _railPadding(
+                            child: _ThemePaletteBox(
+                              swatches: swatches,
+                              selectedMode: _draft.uiTheme,
+                              animationsEnabled: _draft.animationsEnabled,
+                              onSelected: (mode) {
+                                setState(() => _draft = _draft.copyWith(uiTheme: mode));
+                                ctrl.setThemeMode(mode);
+                              },
+                            ),
                           ),
                           const SizedBox(height: 6),
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
-                            children: swatches.map((entry) {
-                              final (mode, swatch) = entry;
-                              final selected = _draft.uiTheme == mode;
-                              return ChoiceChip(
-                                selected: selected,
-                                label: Text(
-                                  mode == FreetonThemeMode.system && !ctrl.capabilities.windowControls
-                                      ? 'Hệ thống'
-                                      : mode.label,
-                                ),
-                                avatar: CircleAvatar(backgroundColor: swatch, radius: 7),
-                                visualDensity: VisualDensity.compact,
-                                onSelected: (_) {
-                                  setState(() => _draft = _draft.copyWith(uiTheme: mode));
-                                  ctrl.setThemeMode(mode);
-                                },
-                              );
-                            }).toList(),
-                          ),
-                          const SizedBox(height: 4),
-                          SwitchListTile(
-                            contentPadding: EdgeInsets.zero,
-                            title: const Text('Tự động kiểm tra bản cập nhật'),
+                          _SettingsSwitchRow(
+                            switchKey: const Key('settings_auto_update_switch'),
+                            title: 'Tự động kiểm tra cập nhật',
                             value: _draft.autoCheckUpdate,
                             onChanged: (v) {
                               setState(() => _draft = _draft.copyWith(autoCheckUpdate: v));
                             },
                           ),
                           const SizedBox(height: 6),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: OutlinedButton.icon(
-                                  onPressed: ctrl.updateChecking
-                                      ? null
-                                      : () => ctrl.checkForUpdates(manual: true),
-                                  icon: const Icon(Icons.refresh_rounded, size: 16),
-                                  label: Text(
-                                    ctrl.updateChecking ? 'Đang kiểm tra...' : 'Kiểm tra bản mới',
+                          _railPadding(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                _fullWidthButton(
+                                  OutlinedButton.icon(
+                                    key: const Key('settings_check_update_button'),
+                                    style: _actionOutlinedStyle,
+                                    onPressed: ctrl.updateChecking
+                                        ? null
+                                        : () => ctrl.checkForUpdates(manual: true),
+                                    icon: const Icon(Icons.refresh_rounded, size: 16),
+                                    label: _singleLineLabel(
+                                      ctrl.updateChecking ? 'Đang kiểm tra...' : 'Kiểm tra bản mới',
+                                    ),
                                   ),
                                 ),
-                              ),
-                              if (ctrl.capabilities.serviceRepair) ...[
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: FilledButton.tonalIcon(
-                                    onPressed: () => showServiceRepairDialog(context, ctrl),
-                                    icon: const Icon(Icons.build_rounded, size: 16),
-                                    label: const Text('Sửa dịch vụ VPN'),
+                                if (ctrl.updateCheckMessage != null) ...[
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    ctrl.updateCheckMessage!,
+                                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                          color: scheme.onSurfaceVariant,
+                                        ),
                                   ),
-                                ),
+                                ],
                               ],
-                            ],
-                          ),
-                          if (ctrl.updateCheckMessage != null) ...[
-                            const SizedBox(height: 6),
-                            Text(
-                              ctrl.updateCheckMessage!,
-                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                    color: scheme.onSurfaceVariant,
-                                  ),
                             ),
-                          ],
+                          ),
                         ],
                       ),
                       if (ctrl.capabilities.serviceRepair) ...[
                         const SizedBox(height: 8),
-                        _sectionCard(
-                          context,
+                        _CollapsibleSectionCard(
+                          headerKey: const Key('settings_section_service_header'),
+                          bodyKey: const Key('settings_section_service_body'),
                           icon: Icons.build_rounded,
                           title: 'DỊCH VỤ NỀN WIREGUARD',
+                          summaryText: ctrl.serviceHealth.healthy
+                              ? '● Đang hoạt động'
+                              : '⚠ Chưa sẵn sàng — bấm để sửa',
+                          summaryColor:
+                              ctrl.serviceHealth.healthy ? extra.success : extra.warning,
+                          expanded: _serviceExpanded,
+                          animationsEnabled: _draft.animationsEnabled,
+                          onToggle: () => setState(() => _serviceExpanded = !_serviceExpanded),
                           children: [
-                            Text(
-                              ctrl.serviceHealth.healthy
-                                  ? '● FreetonVPNService: Đang hoạt động'
-                                  : '⚠ FreetonVPNService: Chưa sẵn sàng',
-                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                    color: ctrl.serviceHealth.healthy
-                                        ? extra.success
-                                        : extra.warning,
-                                    fontWeight: FontWeight.w700,
+                            _railPadding(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Text(
+                                    ctrl.serviceHealth.healthy
+                                        ? '● FreetonVPNService: Đang hoạt động'
+                                        : '⚠ FreetonVPNService: Chưa sẵn sàng',
+                                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                          color: ctrl.serviceHealth.healthy
+                                              ? extra.success
+                                              : extra.warning,
+                                          fontWeight: FontWeight.w700,
+                                        ),
                                   ),
-                            ),
-                            const SizedBox(height: 8),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: FilledButton.tonalIcon(
-                                    onPressed: ctrl.repairPhase == ServiceRepairPhase.launching
-                                        ? null
-                                        : () => showServiceRepairDialog(context, ctrl),
-                                    icon: const Icon(Icons.build_rounded, size: 16),
-                                    label: const Text('Sửa dịch vụ (UAC)'),
+                                  const SizedBox(height: 8),
+                                  _pairedButtonRow(
+                                    left: FilledButton.tonalIcon(
+                                      style: _actionFilledStyle,
+                                      onPressed: ctrl.repairPhase == ServiceRepairPhase.launching
+                                          ? null
+                                          : () => showServiceRepairDialog(context, ctrl),
+                                      icon: const Icon(Icons.build_rounded, size: 16),
+                                      label: _singleLineLabel('Sửa dịch vụ'),
+                                    ),
+                                    right: OutlinedButton.icon(
+                                      style: _actionOutlinedStyle,
+                                      onPressed: ctrl.refreshStatus,
+                                      icon: const Icon(Icons.refresh_rounded, size: 16),
+                                      label: _singleLineLabel('Kiểm tra'),
+                                    ),
                                   ),
-                                ),
-                                const SizedBox(width: 8),
-                                OutlinedButton.icon(
-                                  onPressed: ctrl.refreshStatus,
-                                  icon: const Icon(Icons.refresh_rounded, size: 16),
-                                  label: const Text('Kiểm tra'),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
                           ],
                         ),
                       ],
                       const SizedBox(height: 8),
-                      _sectionCard(
-                        context,
+                      _CollapsibleSectionCard(
+                        headerKey: const Key('settings_section_wireguard_header'),
+                        bodyKey: const Key('settings_section_wireguard_body'),
                         icon: Icons.shield_rounded,
                         title: 'CÀI ĐẶT WIREGUARD & MẠNG',
+                        summaryText: wgSummary,
+                        summaryColor: wgSummaryColor,
+                        expanded: _wgExpanded,
+                        animationsEnabled: _draft.animationsEnabled,
+                        onToggle: () => setState(() => _wgExpanded = !_wgExpanded),
                         children: [
-                          Text(
-                            keyText,
-                            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                  color: keyColor,
-                                  fontWeight: FontWeight.w700,
+                          _railPadding(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Text(
+                                  keyText,
+                                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                        color: keyColor,
+                                        fontWeight: FontWeight.w700,
+                                      ),
                                 ),
-                          ),
-                          if (_draft.address.trim().isNotEmpty &&
-                              _draft.address.trim() != '10.2.0.2/32')
-                            Text(
-                              'Interface IP: ${_draft.address}',
-                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                    color: scheme.onSurfaceVariant,
+                                if (_draft.address.trim().isNotEmpty &&
+                                    _draft.address.trim() != '10.2.0.2/32') ...[
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    'Interface IP: ${_draft.address}',
+                                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                          color: scheme.onSurfaceVariant,
+                                        ),
                                   ),
-                            ),
-                          const SizedBox(height: 8),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: FilledButton.tonalIcon(
-                                  onPressed: ctrl.fetchingWgKey ? null : ctrl.fetchWgKey,
-                                  icon: const Icon(Icons.key_rounded, size: 16),
-                                  label: Text(
-                                    ctrl.fetchingWgKey ? 'Đang cấp Key...' : 'Cấp Key mới (API)',
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: OutlinedButton.icon(
-                                  onPressed: ctrl.importingWgConf ? null : ctrl.importWgConf,
-                                  icon: const Icon(Icons.file_open_rounded, size: 16),
-                                  label: Text(
-                                    ctrl.importingWgConf ? 'Đang mở...' : 'Nhập file .conf',
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          OutlinedButton.icon(
-                            onPressed: (ctrl.selectedServer == null || ctrl.exportingConf)
-                                ? null
-                                : () => ctrl.exportWgConf(ctrl.selectedServer!),
-                            icon: const Icon(Icons.download_rounded, size: 16),
-                            label: Text(
-                              ctrl.exportingConf
-                                  ? 'Đang xuất...'
-                                  : ctrl.selectedServer != null
-                                      ? 'Xuất file .conf (${ctrl.selectedServer!.name})'
-                                      : 'Xuất file .conf',
-                            ),
-                          ),
-                          if (ctrl.exportNotice != null) ...[
-                            const SizedBox(height: 4),
-                            Text(
-                              ctrl.exportNotice!,
-                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                    color: scheme.onSurfaceVariant,
-                                  ),
-                            ),
-                          ],
-                          const SizedBox(height: 10),
-                          Text(
-                            'WIREGUARD PRIVATE KEY',
-                            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                                  color: scheme.onSurfaceVariant,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                          ),
-                          const SizedBox(height: 4),
-                          TextField(
-                            controller: _privKeyCtrl,
-                            style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-                            decoration: const InputDecoration(hintText: 'Base64 PrivateKey'),
-                          ),
-                          const SizedBox(height: 8),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      'DNS SERVER',
-                                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                                            color: scheme.onSurfaceVariant,
-                                            fontWeight: FontWeight.w700,
-                                          ),
+                                ],
+                                const SizedBox(height: 8),
+                                _pairedButtonRow(
+                                  left: FilledButton.tonalIcon(
+                                    style: _actionFilledStyle,
+                                    onPressed: ctrl.fetchingWgKey ? null : ctrl.fetchWgKey,
+                                    icon: const Icon(Icons.key_rounded, size: 16),
+                                    label: _singleLineLabel(
+                                      ctrl.fetchingWgKey ? 'Đang cấp...' : 'Cấp Key mới',
                                     ),
-                                    const SizedBox(height: 4),
-                                    TextField(controller: _dnsCtrl),
+                                  ),
+                                  right: OutlinedButton.icon(
+                                    style: _actionOutlinedStyle,
+                                    onPressed: ctrl.importingWgConf ? null : ctrl.importWgConf,
+                                    icon: const Icon(Icons.file_open_rounded, size: 16),
+                                    label: _singleLineLabel(
+                                      ctrl.importingWgConf ? 'Đang mở...' : 'Nhập .conf',
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                _fullWidthButton(
+                                  OutlinedButton.icon(
+                                    style: _actionOutlinedStyle,
+                                    onPressed: (ctrl.selectedServer == null || ctrl.exportingConf)
+                                        ? null
+                                        : () => ctrl.exportWgConf(ctrl.selectedServer!),
+                                    icon: const Icon(Icons.download_rounded, size: 16),
+                                    label: _singleLineLabel(exportLabel),
+                                  ),
+                                ),
+                                if (ctrl.exportNotice != null) ...[
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    ctrl.exportNotice!,
+                                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                          color: scheme.onSurfaceVariant,
+                                        ),
+                                  ),
+                                ],
+                                const SizedBox(height: 10),
+                                Text(
+                                  'WIREGUARD PRIVATE KEY',
+                                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                                        color: scheme.onSurfaceVariant,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                ),
+                                const SizedBox(height: 4),
+                                TextField(
+                                  controller: _privKeyCtrl,
+                                  style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                                  decoration: const InputDecoration(hintText: 'Base64 PrivateKey'),
+                                ),
+                                const SizedBox(height: 8),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            'DNS SERVER',
+                                            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                                                  color: scheme.onSurfaceVariant,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                          ),
+                                          const SizedBox(height: 4),
+                                          TextField(controller: _dnsCtrl),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            'PORT WIREGUARD',
+                                            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                                                  color: scheme.onSurfaceVariant,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                          ),
+                                          const SizedBox(height: 4),
+                                          TextField(controller: _portCtrl),
+                                        ],
+                                      ),
+                                    ),
                                   ],
                                 ),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      'PORT WIREGUARD',
-                                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                                            color: scheme.onSurfaceVariant,
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                    ),
-                                    const SizedBox(height: 4),
-                                    TextField(controller: _portCtrl),
-                                  ],
-                                ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                           const SizedBox(height: 6),
-                          SwitchListTile(
-                            contentPadding: EdgeInsets.zero,
-                            title: const Text('Cho phép truy cập mạng LAN nội bộ'),
-                            subtitle: const Text(
-                              'Bỏ qua VPN cho 192.168.0.0/16, 172.16.0.0/12, 10.0.0.0/8, 169.254.0.0/16 (giữ DNS VPN).',
-                              style: TextStyle(fontSize: 11),
-                            ),
+                          _SettingsSwitchRow(
+                            switchKey: const Key('settings_lan_access_switch'),
+                            title: 'Cho phép truy cập mạng LAN nội bộ',
+                            subtitle: 'Bỏ qua VPN cho dải IP nội bộ (vẫn giữ DNS VPN).',
                             value: _draft.allowLanAccess,
                             onChanged: (v) {
                               setState(() => _draft = _draft.copyWith(allowLanAccess: v));
                             },
                           ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'IP / CIDR KHÔNG QUA VPN (BỔ SUNG)',
-                            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                                  color: scheme.onSurfaceVariant,
-                                  fontWeight: FontWeight.w700,
+                          const SizedBox(height: 6),
+                          _railPadding(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Text(
+                                  'IP / CIDR KHÔNG QUA VPN (BỔ SUNG)',
+                                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                                        color: scheme.onSurfaceVariant,
+                                        fontWeight: FontWeight.w700,
+                                      ),
                                 ),
-                          ),
-                          const SizedBox(height: 4),
-                          TextField(
-                            controller: _excludedCtrl,
-                            style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-                            decoration: const InputDecoration(
-                              hintText: 'Vd: 192.168.1.0/24, 100.64.0.0/10',
+                                const SizedBox(height: 4),
+                                TextField(
+                                  controller: _excludedCtrl,
+                                  style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                                  decoration: const InputDecoration(
+                                    hintText: 'Vd: 192.168.1.0/24, 100.64.0.0/10',
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ],
@@ -661,10 +755,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       Expanded(
                         flex: 2,
                         child: OutlinedButton(
+                          style: _footerOutlinedStyle,
                           onPressed: () {
                             if (Navigator.canPop(context)) Navigator.pop(context);
                           },
-                          child: const Text('Đóng'),
+                          child: _singleLineLabel('Đóng'),
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -672,9 +767,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     Expanded(
                       flex: 3,
                       child: FilledButton.icon(
+                        style: _footerFilledStyle,
                         onPressed: ctrl.settingsSaving ? null : _saveAll,
                         icon: const Icon(Icons.save_rounded, size: 16),
-                        label: Text(ctrl.settingsSaving ? 'Đang lưu...' : 'Lưu & Áp dụng'),
+                        label: _singleLineLabel(
+                          ctrl.settingsSaving ? 'Đang lưu...' : 'Lưu & Áp dụng',
+                        ),
                       ),
                     ),
                   ],
@@ -687,6 +785,31 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  Widget _railPadding({required Widget child}) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        child: child,
+      );
+
+  Widget _singleLineLabel(String text) => Text(
+        text,
+        maxLines: 1,
+        softWrap: false,
+        overflow: TextOverflow.ellipsis,
+      );
+
+  Widget _pairedButtonRow({required Widget left, required Widget right}) => Row(
+        children: [
+          Expanded(child: left),
+          const SizedBox(width: 8),
+          Expanded(child: right),
+        ],
+      );
+
+  Widget _fullWidthButton(Widget child) => SizedBox(
+        width: double.infinity,
+        child: child,
+      );
+
   Widget _sectionCard(
     BuildContext context, {
     required IconData icon,
@@ -696,29 +819,380 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final scheme = Theme.of(context).colorScheme;
     return Card(
       color: scheme.surfaceContainer,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(_kCardRadius),
+      ),
       child: Padding(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.fromLTRB(6, 12, 6, 12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                Icon(icon, size: 15, color: scheme.primary),
-                const SizedBox(width: 6),
-                Text(
-                  title,
-                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                        color: scheme.primary,
-                        fontWeight: FontWeight.w700,
-                      ),
-                ),
-              ],
+            _railPadding(
+              child: Row(
+                children: [
+                  Icon(icon, size: 15, color: scheme.primary),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                            color: scheme.primary,
+                            fontWeight: FontWeight.w700,
+                          ),
+                    ),
+                  ),
+                ],
+              ),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
             ...children,
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _SettingsSwitchRow extends StatelessWidget {
+  const _SettingsSwitchRow({
+    required this.switchKey,
+    required this.title,
+    this.subtitle,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final Key switchKey;
+  final String title;
+  final String? subtitle;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return SwitchListTile(
+      key: switchKey,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(_kSwitchRadius),
+      ),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+      visualDensity: VisualDensity.compact,
+      title: Text(title),
+      subtitle: subtitle != null
+          ? Text(
+              subtitle!,
+              style: const TextStyle(fontSize: 11),
+            )
+          : null,
+      value: value,
+      onChanged: onChanged,
+    );
+  }
+}
+
+@immutable
+class _ColorSwatchDescriptor {
+  const _ColorSwatchDescriptor({
+    required this.mode,
+    required this.swatchColor,
+    required this.tooltipLabel,
+    required this.needsDarkOutline,
+    required this.widgetKey,
+  });
+
+  final FreetonThemeMode mode;
+  final Color swatchColor;
+  final String tooltipLabel;
+  final bool needsDarkOutline;
+  final Key widgetKey;
+}
+
+class _ThemePaletteBox extends StatelessWidget {
+  const _ThemePaletteBox({
+    required this.swatches,
+    required this.selectedMode,
+    required this.animationsEnabled,
+    required this.onSelected,
+  });
+
+  final List<_ColorSwatchDescriptor> swatches;
+  final FreetonThemeMode selectedMode;
+  final bool animationsEnabled;
+  final ValueChanged<FreetonThemeMode> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      key: const Key('settings_theme_highlight_box'),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(_kHighlightBoxRadius),
+        border: Border.all(
+          color: scheme.outlineVariant.withValues(alpha: 0.45),
+          width: 1,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.palette_outlined, size: 15, color: scheme.primary),
+              const SizedBox(width: 6),
+              Text(
+                'Bảng màu',
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              for (var i = 0; i < swatches.length; i++) ...[
+                if (i > 0) const SizedBox(width: 10),
+                _ColorSwatchCircle(
+                  descriptor: swatches[i],
+                  selected: swatches[i].mode == selectedMode,
+                  animationsEnabled: animationsEnabled,
+                  onTap: () => onSelected(swatches[i].mode),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ColorSwatchCircle extends StatelessWidget {
+  const _ColorSwatchCircle({
+    required this.descriptor,
+    required this.selected,
+    required this.animationsEnabled,
+    required this.onTap,
+  });
+
+  final _ColorSwatchDescriptor descriptor;
+  final bool selected;
+  final bool animationsEnabled;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final isDark = ThemeData.estimateBrightnessForColor(descriptor.swatchColor) == Brightness.dark;
+    final checkColor = isDark ? Colors.white : Colors.black87;
+    final ringBorder = selected
+        ? Border.all(color: scheme.primary, width: 2)
+        : Border.all(color: Colors.transparent, width: 2);
+    final circleBorder = descriptor.needsDarkOutline
+        ? Border.all(color: scheme.outline.withValues(alpha: 0.85), width: 1.2)
+        : Border.all(color: scheme.outlineVariant.withValues(alpha: 0.35), width: 1.0);
+
+    final innerDot = Container(
+      width: 28,
+      height: 28,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: descriptor.swatchColor,
+        border: circleBorder,
+      ),
+      child: selected ? Icon(Icons.check_rounded, size: 16, color: checkColor) : null,
+    );
+
+    final ring = animationsEnabled
+        ? AnimatedContainer(
+            duration: FreetonMotion.short,
+            curve: FreetonMotion.decelerate,
+            width: 36,
+            height: 36,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: ringBorder,
+            ),
+            child: innerDot,
+          )
+        : Container(
+            width: 36,
+            height: 36,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: ringBorder,
+            ),
+            child: innerDot,
+          );
+
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: descriptor.tooltipLabel,
+      excludeSemantics: true,
+      child: Tooltip(
+        message: descriptor.tooltipLabel,
+        child: SizedBox(
+          width: 40,
+          height: 40,
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              key: descriptor.widgetKey,
+              customBorder: const CircleBorder(),
+              onTap: onTap,
+              child: Center(child: ring),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CollapsibleSectionCard extends StatelessWidget {
+  const _CollapsibleSectionCard({
+    required this.headerKey,
+    required this.bodyKey,
+    required this.icon,
+    required this.title,
+    required this.summaryText,
+    required this.summaryColor,
+    required this.expanded,
+    required this.animationsEnabled,
+    required this.onToggle,
+    required this.children,
+  });
+
+  final Key headerKey;
+  final Key bodyKey;
+  final IconData icon;
+  final String title;
+  final String summaryText;
+  final Color summaryColor;
+  final bool expanded;
+  final bool animationsEnabled;
+  final VoidCallback onToggle;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final headerRadius = expanded
+        ? const BorderRadius.vertical(top: Radius.circular(_kCardRadius))
+        : BorderRadius.circular(_kCardRadius);
+    final chevronIcon = Icon(
+      Icons.expand_more_rounded,
+      size: 20,
+      color: scheme.onSurfaceVariant,
+    );
+    final chevron = animationsEnabled
+        ? AnimatedRotation(
+            turns: expanded ? 0.5 : 0.0,
+            duration: FreetonMotion.short,
+            curve: FreetonMotion.emphasized,
+            child: chevronIcon,
+          )
+        : Transform.rotate(
+            angle: expanded ? math.pi : 0.0,
+            child: chevronIcon,
+          );
+
+    return Card(
+      color: scheme.surfaceContainer,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(_kCardRadius),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Semantics(
+            button: true,
+            expanded: expanded,
+            label: '$title, $summaryText',
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                key: headerKey,
+                borderRadius: headerRadius,
+                onTap: onToggle,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  child: Row(
+                    children: [
+                      Icon(icon, size: 15, color: scheme.primary),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              title,
+                              maxLines: 1,
+                              softWrap: false,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                                    color: scheme.primary,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              summaryText,
+                              maxLines: 1,
+                              softWrap: false,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    color: summaryColor,
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 11,
+                                  ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      chevron,
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          MotionReveal(
+            enabled: animationsEnabled,
+            visible: expanded,
+            child: KeyedSubtree(
+              key: bodyKey,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(6, 0, 6, 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: Divider(
+                        height: 1,
+                        color: scheme.outlineVariant.withValues(alpha: 0.45),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    ...children,
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

@@ -756,13 +756,15 @@ fn sanitize_installer_filename(url: &Url) -> String {
         .path_segments()
         .and_then(|mut segments| segments.rfind(|s| !s.is_empty()))
         .unwrap_or(INSTALLER_ASSET_NAME);
-    let is_exe = candidate.len() > 4 && candidate.to_ascii_lowercase().ends_with(".exe");
-    let stem = if is_exe {
+    let lower = candidate.to_ascii_lowercase();
+    let is_allowed_ext =
+        candidate.len() > 4 && (lower.ends_with(".exe") || lower.ends_with(".apk"));
+    let stem = if is_allowed_ext {
         &candidate[..candidate.len() - 4]
     } else {
         ""
     };
-    let safe = is_exe
+    let safe = is_allowed_ext
         && !stem.trim_matches('.').is_empty()
         && candidate != "."
         && candidate != ".."
@@ -1948,5 +1950,35 @@ Get-FileHash FreetonVPN-Setup-x64.exe\n\
 
         let bad_scheme = raw.replace("https://", "http://");
         assert!(parse_android_manifest(&bad_scheme).is_err());
+    }
+
+    #[test]
+    fn test_sanitize_installer_filename_allows_safe_apk_and_rejects_traversal() {
+        let apk_url = Url::parse("https://example.com/releases/FreetonVPN-android-release.apk")
+            .expect("valid apk url");
+        assert_eq!(
+            sanitize_installer_filename(&apk_url),
+            "FreetonVPN-android-release.apk"
+        );
+
+        let upper_apk_url = Url::parse("https://example.com/releases/Update.APK").unwrap();
+        assert_eq!(sanitize_installer_filename(&upper_apk_url), "Update.APK");
+
+        let traversal = Url::parse("https://example.com/releases/..%2Fevil.apk").unwrap();
+        assert_eq!(sanitize_installer_filename(&traversal), INSTALLER_ASSET_NAME);
+
+        let dot_only = Url::parse("https://example.com/releases/.apk").unwrap();
+        assert_eq!(sanitize_installer_filename(&dot_only), INSTALLER_ASSET_NAME);
+
+        let wrong_ext = Url::parse("https://example.com/releases/payload.zip").unwrap();
+        assert_eq!(sanitize_installer_filename(&wrong_ext), INSTALLER_ASSET_NAME);
+    }
+
+    #[test]
+    fn test_release_version_3_4_1_comparison_invariants() {
+        assert_eq!(APP_VERSION, "3.4.1");
+        assert!(is_newer_version("3.4.0", "3.4.1"));
+        assert!(!is_newer_version("3.4.1", "3.4.1"));
+        assert!(!is_newer_version("3.4.1", "3.4.0"));
     }
 }

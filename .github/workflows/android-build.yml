@@ -127,7 +127,7 @@ jobs:
           body: |
             ## Freeton VPN Android (Preview)
 
-            Bản phát hành thử nghiệm Android đầu tiên của **Freeton VPN v3.4.0** (`${{ github.ref_name }}`).
+            Bản phát hành Android của **Freeton VPN** (`${{ github.ref_name }}`).
 
             ### Điểm nổi bật
             - Kết nối nhanh **Cloudflare WARP** 1 chạm (không cần tài khoản) và **Proton VPN Free** (hỗ trợ 2FA + CAPTCHA trong ứng dụng).

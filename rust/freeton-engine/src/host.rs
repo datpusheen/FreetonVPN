@@ -1,5 +1,5 @@
 use std::future::Future;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -93,7 +93,7 @@ impl PlatformCapabilities {
             window_controls: false,
             windows_startup: false,
             service_repair: false,
-            auto_install_update: false,
+            auto_install_update: true,
             dynamic_system_accent: true,
         }
     }
@@ -134,7 +134,7 @@ pub trait PlatformHost: Send + Sync {
         false
     }
 
-    fn set_startup_enabled(&self, _enable: bool) -> Result<(), String> {
+    fn set_startup_enabled(&self, _enable: bool, _start_minimized: bool) -> Result<(), String> {
         Err("Nền tảng này không hỗ trợ tự khởi động cùng hệ thống.".to_owned())
     }
 
@@ -171,6 +171,10 @@ pub trait PlatformHost: Send + Sync {
 
     fn repair_service(&self) -> Result<(), String> {
         Err("Nền tảng này không dùng dịch vụ nền Windows.".to_owned())
+    }
+
+    fn update_download_dir(&self) -> PathBuf {
+        std::env::temp_dir().join("FreetonVPN-Updates")
     }
 
     fn launch_verified_installer(&self, _installer_path: &Path, _args: &str) -> Result<(), String> {

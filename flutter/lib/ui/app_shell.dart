@@ -16,6 +16,7 @@ class AppShell extends StatelessWidget {
     this.onOpenSettings,
     this.onOpenAccounts,
     this.enableNativeWindowIntegration = false,
+    this.initialWindowHidden = false,
   });
 
   final AppController controller;
@@ -25,6 +26,7 @@ class AppShell extends StatelessWidget {
   final VoidCallback? onOpenSettings;
   final VoidCallback? onOpenAccounts;
   final bool enableNativeWindowIntegration;
+  final bool initialWindowHidden;
 
   @override
   Widget build(BuildContext context) {
@@ -43,6 +45,7 @@ class AppShell extends StatelessWidget {
       onOpenSettings: onOpenSettings,
       onOpenAccounts: onOpenAccounts,
       enableNativeWindowIntegration: enableNativeWindowIntegration,
+      initialWindowHidden: initialWindowHidden,
     );
   }
 }

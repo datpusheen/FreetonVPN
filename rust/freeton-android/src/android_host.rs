@@ -1,3 +1,4 @@
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -23,6 +24,7 @@ pub trait AndroidHostCallbacks: Send + Sync {
     fn pick_conf_file(&self, kind: &str) -> Result<(), String>;
     fn share_conf_file(&self, filename: &str, content: &str) -> Result<bool, String>;
     fn open_url(&self, url: &str) -> Result<bool, String>;
+    fn install_apk(&self, apk_path: &str) -> Result<(), String>;
     fn get_system_accent_color(&self) -> Option<[u8; 3]>;
     fn get_device_country_code(&self) -> Option<String>;
 }
@@ -144,11 +146,15 @@ impl PipeTransport for AndroidTunnelDriver {
 /// `PlatformHost` implementation for Android (`mobile` game catalog tag, engine DNS verification).
 pub struct AndroidPlatformHost {
     callbacks: Arc<dyn AndroidHostCallbacks>,
+    cache_dir: PathBuf,
 }
 
 impl AndroidPlatformHost {
-    pub fn new(callbacks: Arc<dyn AndroidHostCallbacks>) -> Self {
-        Self { callbacks }
+    pub fn new(callbacks: Arc<dyn AndroidHostCallbacks>, cache_dir: PathBuf) -> Self {
+        Self {
+            callbacks,
+            cache_dir,
+        }
     }
 }
 
@@ -218,6 +224,17 @@ impl PlatformHost for AndroidPlatformHost {
             Ok(None)
         }
     }
+
+    fn update_download_dir(&self) -> PathBuf {
+        self.cache_dir.join("updates")
+    }
+
+    fn launch_verified_installer(&self, installer_path: &Path, _args: &str) -> Result<(), String> {
+        let path_str = installer_path
+            .to_str()
+            .ok_or_else(|| "Đường dẫn tệp APK không hợp lệ.".to_owned())?;
+        self.callbacks.install_apk(path_str)
+    }
 }
 
 #[cfg(test)]
@@ -285,6 +302,10 @@ mod tests {
         fn open_url(&self, _url: &str) -> Result<bool, String> {
             Ok(true)
         }
+        fn install_apk(&self, apk_path: &str) -> Result<(), String> {
+            self.events.lock().unwrap().push(apk_path.to_owned());
+            Ok(())
+        }
         fn get_system_accent_color(&self) -> Option<[u8; 3]> {
             Some([0x80, 0xD5, 0xC6])
         }
@@ -302,12 +323,19 @@ mod tests {
         store.delete_password("svc", "user").unwrap();
         assert_eq!(store.get_password("svc", "user").unwrap(), None);
 
-        let host = AndroidPlatformHost::new(cb);
+        let host = AndroidPlatformHost::new(
+            cb.clone(),
+            PathBuf::from("/data/user/0/dev.freeton.vpn/files"),
+        );
         assert_eq!(host.platform_id(), "android");
         assert_eq!(host.game_platform_tag(), GamePlatformTag::Mobile);
         assert!(host.needs_engine_dns_verification());
         assert!(!host.capabilities().windows_startup);
         assert!(!host.capabilities().service_repair);
+        assert!(host.capabilities().auto_install_update);
+        assert!(host.update_download_dir().ends_with("updates"));
+        assert!(host.launch_verified_installer(Path::new("/tmp/test.apk"), "/S").is_ok());
+        assert!(cb.events.lock().unwrap().iter().any(|e| e == "/tmp/test.apk"));
         assert!(host.open_https_url("http://insecure.example").is_err());
     }
 

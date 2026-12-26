@@ -65,9 +65,10 @@ impl PlatformHost for WinPlatformHost {
         StartupManager::is_enabled()
     }
 
-    fn set_startup_enabled(&self, enable: bool) -> Result<(), String> {
+    fn set_startup_enabled(&self, enable: bool, start_minimized: bool) -> Result<(), String> {
         let exe_path = resolve_flutter_exe_path();
-        StartupManager::set_enabled(&exe_path, enable).map_err(|e| e.to_string())
+        StartupManager::set_enabled_with_options(&exe_path, enable, start_minimized)
+            .map_err(|e| e.to_string())
     }
 
     fn solve_captcha(

@@ -11,9 +11,10 @@ import 'package:freeton_flutter/ui/app_shell.dart';
 import 'package:freeton_flutter/ui/motion.dart';
 import 'package:window_manager/legacy.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   final profile = AppPlatformProfile.current();
+  final startMinimized = Platform.isWindows && args.contains('--minimized');
 
   if (Platform.isWindows) {
     await windowManager.ensureInitialized();
@@ -27,8 +28,12 @@ Future<void> main() async {
       title: 'Freeton VPN',
     );
     await windowManager.waitUntilReadyToShow(windowOptions, () async {
-      await windowManager.show();
-      await windowManager.focus();
+      if (startMinimized) {
+        await windowManager.hide();
+      } else {
+        await windowManager.show();
+        await windowManager.focus();
+      }
     });
   }
 
@@ -36,7 +41,13 @@ Future<void> main() async {
       Platform.isAndroid ? MethodChannelBridgeClient() : ProcessBridgeClient();
   final controller = AppController(transport);
   await controller.initialize();
-  runApp(FreetonApp(controller: controller, platformProfile: profile));
+  runApp(
+    FreetonApp(
+      controller: controller,
+      platformProfile: profile,
+      initialWindowHidden: startMinimized,
+    ),
+  );
 }
 
 class FreetonApp extends StatefulWidget {
@@ -44,10 +55,12 @@ class FreetonApp extends StatefulWidget {
     super.key,
     required this.controller,
     this.platformProfile,
+    this.initialWindowHidden = false,
   });
 
   final AppController controller;
   final AppPlatformProfile? platformProfile;
+  final bool initialWindowHidden;
 
   @override
   State<FreetonApp> createState() => _FreetonAppState();
@@ -80,6 +93,7 @@ class _FreetonAppState extends State<FreetonApp> {
             controller: ctrl,
             platformProfile: profile,
             enableNativeWindowIntegration: profile.isDesktop && Platform.isWindows,
+            initialWindowHidden: widget.initialWindowHidden,
           ),
         );
       },

@@ -51,7 +51,7 @@ class PlatformCapabilitiesModel {
     windowControls: false,
     windowsStartup: false,
     serviceRepair: false,
-    autoInstallUpdate: false,
+    autoInstallUpdate: true,
     dynamicSystemAccent: true,
   );
 

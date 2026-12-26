@@ -31,14 +31,50 @@ class MobileShell extends StatefulWidget {
 
 class _MobileShellState extends State<MobileShell>
     with WidgetsBindingObserver, TickerProviderStateMixin {
+  static const Animation<double> _identityOpacity = AlwaysStoppedAnimation<double>(1.0);
+  static const Animation<Offset> _identityOffset = AlwaysStoppedAnimation<Offset>(Offset.zero);
+  static const Animation<double> _identityScale = AlwaysStoppedAnimation<double>(1.0);
+
   bool _isResumed = true;
   bool _showingUpdateDialog = false;
   bool _showingErrorDialog = false;
   late final AnimationController _tabAnimCtrl;
   late final CurvedAnimation _tabCurve;
+  late final Animation<double> _inScaleAnim;
+  late final Animation<double> _outOpacityAnim;
+  late final Animation<Offset> _inSlideForward;
+  late final Animation<Offset> _inSlideBackward;
+  late final Animation<Offset> _outSlideForward;
+  late final Animation<Offset> _outSlideBackward;
+  late Widget _homeTab;
+  late Widget _serverTab;
+  late Widget _gameTab;
+  late Widget _settingsTab;
   late int _activeTab;
   int? _previousTab;
   int _tabDirection = 1;
+
+  void _initTabWidgets() {
+    final ctrl = widget.controller;
+    _homeTab = HomeScreen(
+      controller: ctrl,
+      onOpenDrawer: () => _selectTab(1),
+    );
+    _serverTab = ServerDrawerScreen(
+      controller: ctrl,
+      embeddedInTab: true,
+      onConnectedNavigateHome: () => _selectTab(0),
+    );
+    _gameTab = GameModeScreen(
+      controller: ctrl,
+      embeddedInTab: true,
+      onConnectedNavigateHome: () => _selectTab(0),
+    );
+    _settingsTab = SettingsScreen(
+      controller: ctrl,
+      embeddedInTab: true,
+    );
+  }
 
   @override
   void initState() {
@@ -47,6 +83,7 @@ class _MobileShellState extends State<MobileShell>
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     _isResumed = lifecycle == null || lifecycle == AppLifecycleState.resumed;
     _activeTab = widget.controller.mobileTabIndex;
+    _initTabWidgets();
     _tabAnimCtrl = AnimationController(
       vsync: this,
       duration: FreetonMotion.medium,
@@ -56,12 +93,44 @@ class _MobileShellState extends State<MobileShell>
       parent: _tabAnimCtrl,
       curve: FreetonMotion.emphasized,
     );
+    _inScaleAnim = Tween<double>(begin: 0.985, end: 1.0).animate(_tabCurve);
+    _outOpacityAnim = Tween<double>(begin: 1.0, end: 0.0).animate(_tabCurve);
+    _inSlideForward = Tween<Offset>(
+      begin: const Offset(0.045, 0),
+      end: Offset.zero,
+    ).animate(_tabCurve);
+    _inSlideBackward = Tween<Offset>(
+      begin: const Offset(-0.045, 0),
+      end: Offset.zero,
+    ).animate(_tabCurve);
+    _outSlideForward = Tween<Offset>(
+      begin: Offset.zero,
+      end: const Offset(-0.03, 0),
+    ).animate(_tabCurve);
+    _outSlideBackward = Tween<Offset>(
+      begin: Offset.zero,
+      end: const Offset(0.03, 0),
+    ).animate(_tabCurve);
     _tabAnimCtrl.addStatusListener((status) {
       if (status == AnimationStatus.completed && _previousTab != null && mounted) {
         setState(() => _previousTab = null);
       }
     });
     widget.controller.addListener(_onControllerChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant MobileShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_onControllerChanged);
+      widget.controller.addListener(_onControllerChanged);
+      _activeTab = widget.controller.mobileTabIndex;
+      _previousTab = null;
+      _tabAnimCtrl.stop();
+      _tabAnimCtrl.value = 1.0;
+      _initTabWidgets();
+    }
   }
 
   @override
@@ -83,9 +152,10 @@ class _MobileShellState extends State<MobileShell>
       _activeTab = nextIndex;
       _tabAnimCtrl.forward(from: 0.0);
     } else {
+      _tabAnimCtrl.stop();
+      _tabAnimCtrl.value = 1.0;
       _previousTab = null;
       _activeTab = nextIndex;
-      _tabAnimCtrl.value = 1.0;
     }
   }
 
@@ -93,6 +163,10 @@ class _MobileShellState extends State<MobileShell>
     final nextTab = widget.controller.mobileTabIndex;
     if (nextTab != _activeTab) {
       _transitionToTab(nextTab, haptic: false);
+    } else if (!widget.controller.animationsEnabled && _previousTab != null) {
+      _tabAnimCtrl.stop();
+      _tabAnimCtrl.value = 1.0;
+      _previousTab = null;
     }
 
     if (widget.controller.availableUpdate != null &&
@@ -408,87 +482,72 @@ class _MobileShellState extends State<MobileShell>
       TickerMode(
         key: const Key('home_globe_ticker_mode'),
         enabled: tabIndex == 0 && _isResumed,
-        child: HomeScreen(
-          controller: ctrl,
-          onOpenDrawer: () => _selectTab(1),
-        ),
+        child: _homeTab,
       ),
-      ServerDrawerScreen(
-        controller: ctrl,
-        embeddedInTab: true,
-        onConnectedNavigateHome: () => _selectTab(0),
-      ),
-      GameModeScreen(
-        controller: ctrl,
-        embeddedInTab: true,
-        onConnectedNavigateHome: () => _selectTab(0),
-      ),
-      SettingsScreen(
-        controller: ctrl,
-        embeddedInTab: true,
-      ),
+      _serverTab,
+      _gameTab,
+      _settingsTab,
     ];
+    final animating =
+        ctrl.animationsEnabled && _previousTab != null && _previousTab != tabIndex;
 
-    return AnimatedBuilder(
-      animation: _tabAnimCtrl,
-      builder: (context, _) {
-        final animating = ctrl.animationsEnabled && !_tabAnimCtrl.isCompleted;
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            for (var i = 0; i < tabs.length; i++)
-              _wrapTab(
-                child: tabs[i],
-                isCurrent: i == tabIndex,
-                isOutgoing: animating && _previousTab == i,
-                animating: animating,
-              ),
-          ],
-        );
-      },
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        for (var i = 0; i < tabs.length; i++)
+          _wrapTab(
+            index: i,
+            child: tabs[i],
+            isCurrent: i == tabIndex,
+            isOutgoing: animating && _previousTab == i,
+            animating: animating,
+          ),
+      ],
     );
   }
 
   Widget _wrapTab({
+    required int index,
     required Widget child,
     required bool isCurrent,
     required bool isOutgoing,
     required bool animating,
   }) {
     final offstage = !isCurrent && !isOutgoing;
-    Widget content = child;
+    final Animation<double> opacity;
+    final Animation<Offset> slide;
+    final Animation<double> scale;
+
     if (animating && isCurrent) {
-      content = FadeTransition(
-        opacity: _tabCurve,
-        child: SlideTransition(
-          position: Tween<Offset>(
-            begin: Offset(_tabDirection * 0.045, 0),
-            end: Offset.zero,
-          ).animate(_tabCurve),
-          child: ScaleTransition(
-            scale: Tween<double>(begin: 0.985, end: 1.0).animate(_tabCurve),
-            child: child,
-          ),
-        ),
-      );
+      opacity = _tabCurve;
+      slide = _tabDirection >= 0 ? _inSlideForward : _inSlideBackward;
+      scale = _inScaleAnim;
     } else if (animating && isOutgoing) {
-      content = IgnorePointer(
-        ignoring: true,
+      opacity = _outOpacityAnim;
+      slide = _tabDirection >= 0 ? _outSlideForward : _outSlideBackward;
+      scale = _identityScale;
+    } else {
+      opacity = _identityOpacity;
+      slide = _identityOffset;
+      scale = _identityScale;
+    }
+
+    return Offstage(
+      key: ValueKey('mobile_tab_slot_$index'),
+      offstage: offstage,
+      child: IgnorePointer(
+        ignoring: !isCurrent,
         child: FadeTransition(
-          opacity: Tween<double>(begin: 1.0, end: 0.0).animate(_tabCurve),
+          opacity: opacity,
           child: SlideTransition(
-            position: Tween<Offset>(
-              begin: Offset.zero,
-              end: Offset(-_tabDirection * 0.03, 0),
-            ).animate(_tabCurve),
-            child: child,
+            position: slide,
+            child: ScaleTransition(
+              scale: scale,
+              child: RepaintBoundary(child: child),
+            ),
           ),
         ),
-      );
-    }
-    return Offstage(
-      offstage: offstage,
-      child: content,
+      ),
     );
   }
 }

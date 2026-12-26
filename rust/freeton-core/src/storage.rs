@@ -284,6 +284,8 @@ pub struct ClientConfig {
     pub excluded_ips: String,
     #[serde(default, deserialize_with = "deserialize_null_default")]
     pub ui_theme: UiThemeMode,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    pub start_minimized: bool,
 }
 
 impl Default for ClientConfig {
@@ -302,6 +304,7 @@ impl Default for ClientConfig {
             allow_lan_access: false,
             excluded_ips: String::new(),
             ui_theme: UiThemeMode::default(),
+            start_minimized: false,
         }
     }
 }
@@ -772,11 +775,31 @@ impl StartupManager {
 
     /// Enables or disables `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\FreetonVPN` pointing to `exe_path`.
     pub fn set_enabled(exe_path: &Path, enable: bool) -> Result<(), StorageError> {
-        Self::set_enabled_in(STARTUP_REG_KEY, STARTUP_REG_VALUE_NAME, exe_path, enable)
+        Self::set_enabled_with_options(exe_path, enable, false)
     }
 
-    pub(crate) fn format_run_command(exe_path: &Path) -> String {
-        format!("\"{}\"", exe_path.display())
+    /// Enables or disables `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\FreetonVPN` pointing to `exe_path`,
+    /// optionally appending `--minimized` so Windows auto-start launches hidden into the system tray.
+    pub fn set_enabled_with_options(
+        exe_path: &Path,
+        enable: bool,
+        start_minimized: bool,
+    ) -> Result<(), StorageError> {
+        Self::set_enabled_in(
+            STARTUP_REG_KEY,
+            STARTUP_REG_VALUE_NAME,
+            exe_path,
+            enable,
+            start_minimized,
+        )
+    }
+
+    pub(crate) fn format_run_command(exe_path: &Path, start_minimized: bool) -> String {
+        if start_minimized {
+            format!("\"{}\" --minimized", exe_path.display())
+        } else {
+            format!("\"{}\"", exe_path.display())
+        }
     }
 
     fn is_enabled_in(subkey: &str, value_name: &str) -> bool {
@@ -790,6 +813,7 @@ impl StartupManager {
         value_name: &str,
         exe_path: &Path,
         enable: bool,
+        start_minimized: bool,
     ) -> Result<(), StorageError> {
         let subkey_w = to_wide_nul(subkey);
         let value_w = to_wide_nul(value_name);
@@ -814,7 +838,7 @@ impl StartupManager {
         let _guard = RegKeyGuard(hkey);
 
         if enable {
-            let cmd = Self::format_run_command(exe_path);
+            let cmd = Self::format_run_command(exe_path, start_minimized);
             let cmd_w = to_wide_nul(&cmd);
             let bytes: Vec<u8> = cmd_w.iter().flat_map(|c| c.to_le_bytes()).collect();
             // SAFETY: `value_w` is null-terminated UTF-16 and `bytes` holds null-terminated UTF-16 `REG_SZ`.
@@ -1283,12 +1307,17 @@ mod tests {
         assert!(!cfg.needs_key_refresh_at(1_000, 7_200));
 
         #[cfg(target_os = "windows")]
-        assert_eq!(
-            StartupManager::format_run_command(Path::new(
-                r"C:\Program Files\FreetonVPN\FreetonVPN.exe"
-            )),
-            r#""C:\Program Files\FreetonVPN\FreetonVPN.exe""#
-        );
+        {
+            let exe = Path::new(r"C:\Program Files\FreetonVPN\FreetonVPN.exe");
+            assert_eq!(
+                StartupManager::format_run_command(exe, false),
+                r#""C:\Program Files\FreetonVPN\FreetonVPN.exe""#
+            );
+            assert_eq!(
+                StartupManager::format_run_command(exe, true),
+                r#""C:\Program Files\FreetonVPN\FreetonVPN.exe" --minimized"#
+            );
+        }
     }
 
     #[test]
@@ -1333,6 +1362,22 @@ mod tests {
             assert_eq!(code.len(), 2);
             assert!(code.chars().all(|c| c.is_ascii_uppercase()));
         }
+    }
+
+    #[test]
+    fn test_client_config_start_minimized_defaults_false_and_roundtrips() {
+        let legacy: ClientConfig = serde_json::from_str("{}").expect("deserialize empty 3.4.0 json");
+        assert!(!legacy.start_minimized);
+
+        let null_val: ClientConfig =
+            serde_json::from_str(r#"{"start_minimized": null}"#).expect("deserialize null start_minimized");
+        assert!(!null_val.start_minimized);
+
+        let mut cfg = ClientConfig::default();
+        cfg.start_minimized = true;
+        let encoded = serde_json::to_string(&cfg).expect("serialize");
+        let decoded: ClientConfig = serde_json::from_str(&encoded).expect("deserialize");
+        assert!(decoded.start_minimized);
     }
 
     #[test]

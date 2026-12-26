@@ -509,20 +509,33 @@ class _UpdateDialog extends StatelessWidget {
                     ),
                   ],
                   if (downloading) ...[
-                    const SizedBox(height: 12),
-                    AnimatedProgressBar(
-                      value: controller.updateProgress > 0 ? controller.updateProgress : null,
-                      enabled: controller.animationsEnabled,
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      controller.updateTotalBytes > 0
-                          ? 'Đang tải: ${(controller.updateDownloadedBytes / (1024 * 1024)).toStringAsFixed(1)} / ${(controller.updateTotalBytes / (1024 * 1024)).toStringAsFixed(1)} MB'
-                          : 'Đang tải & xác thực SHA-256...',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: scheme.primary,
-                          ),
+                    Builder(
+                      builder: (context) {
+                        final normalizedProgress = controller.updateProgress > 1.0
+                            ? (controller.updateProgress / 100.0).clamp(0.0, 1.0)
+                            : controller.updateProgress.clamp(0.0, 1.0);
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const SizedBox(height: 12),
+                            AnimatedProgressBar(
+                              value: normalizedProgress > 0 ? normalizedProgress : null,
+                              enabled: controller.animationsEnabled,
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              controller.updateTotalBytes > 0
+                                  ? 'Đang tải: ${(controller.updateDownloadedBytes / (1024 * 1024)).toStringAsFixed(1)} / ${(controller.updateTotalBytes / (1024 * 1024)).toStringAsFixed(1)} MB (${(normalizedProgress * 100).round()}%)'
+                                  : 'Đang tải & xác thực SHA-256...',
+                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    color: scheme.primary,
+                                  ),
+                            ),
+                          ],
+                        );
+                      },
                     ),
                   ],
                   if (controller.updateError != null) ...[

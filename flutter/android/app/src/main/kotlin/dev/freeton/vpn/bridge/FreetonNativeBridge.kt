@@ -16,6 +16,7 @@ interface NativeHostCallback {
     fun pickConfFile(kind: String)
     fun shareConfFile(filename: String, content: String): Boolean
     fun openUrl(url: String): Boolean
+    fun installApk(apkPath: String): String?
     fun getSystemAccentColor(): Int
     fun getDeviceCountryCode(): String?
 }

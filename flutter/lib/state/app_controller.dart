@@ -59,7 +59,7 @@ class AppController extends ChangeNotifier {
   bool initialized = false;
   bool isLoggedIn = false;
   String? activeAccount;
-  String appVersion = '3.3.0';
+  String appVersion = '3.4.1';
   FreetonThemeMode themeMode = FreetonThemeMode.teal;
   bool animationsEnabled = true;
   Color? windowsAccent;
@@ -188,6 +188,16 @@ class AppController extends ChangeNotifier {
         if (event.gameCatalog.isNotEmpty) {
           gameCatalog = event.gameCatalog;
           _syncSelectedGameAfterCatalogChange();
+        }
+        final looksLikeLegacyBridge = event.platform == 'windows' &&
+            event.gameCatalog.isNotEmpty &&
+            event.gameCatalogMeta == null &&
+            event.gameCatalog.every((g) => g.platforms.isEmpty);
+        if (looksLikeLegacyBridge) {
+          gameCatalogNotice =
+              'Tiến trình freeton-bridge.exe đang là bản cũ (thiếu nhãn nền tảng PC/Mobile). Hãy build lại freeton-bridge hoặc cài đặt lại bản 3.4.1.';
+        } else {
+          gameCatalogNotice = null;
         }
         _updateTunnelState(event.tunnelState);
         selectedServer ??= bestServer(servers);
@@ -800,6 +810,7 @@ class AppController extends ChangeNotifier {
       'excluded_ips': config.excludedIps,
       'ui_theme': config.uiTheme.wireName,
       'startup_enabled': ?newStartupEnabled,
+      'start_minimized': config.startMinimized,
     });
   }
 
