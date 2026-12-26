@@ -26,6 +26,10 @@ browser-extension/node_modules/
 # Worktrees & SDD scratch
 .worktrees/
 .superpowers/
+docs/superpowers/
+.agents/
+.specify/
+specs/
 
 # Local runtime & cache
 *.log
